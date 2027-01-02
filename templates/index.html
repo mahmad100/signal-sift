@@ -90,7 +90,7 @@
   </script>
 
   <header class="topbar">
-    <a class="brand" href="#/stocks" title="Back to Individual stocks">
+    <a class="brand" href="#/today" title="Back to Today's read">
       <span class="logo">◑</span>
       <div>
         <h1>Signal Sift</h1>
@@ -116,7 +116,8 @@
   </header>
 
   <nav class="tabs">
-    <button class="tab active" data-tab="stocks">Individual stocks</button>
+    <button class="tab active" data-tab="today" aria-current="page">Today's read</button>
+    <button class="tab" data-tab="stocks">Individual stocks</button>
     <button class="tab" data-tab="watchlist" data-tabbtn="watchlist">★ Watchlist <span class="tabcount" id="wlCount">0</span></button>
     <button class="tab" data-tab="sectors">Sectors</button>
     <button class="tab" data-tab="weights" data-tabbtn="weights">Weights <span class="tabcount" id="wtCount">0</span></button>
@@ -127,8 +128,11 @@
   <div id="notice" class="notice hidden" role="status"></div>
 
   <main>
+    <!-- ============ TODAY'S READ (front page; filled by today.js) ============ -->
+    <section id="view-today" class="view"><div id="todayBody"></div></section>
+
     <!-- ============ STOCKS ============ -->
-    <section id="view-stocks" class="view">
+    <section id="view-stocks" class="view hidden">
       <div class="hint tablehint">Click any column header to <b>sort</b> or <b>filter</b> it — like a spreadsheet. Every % is a trailing return ending today: <b>1Y</b> means "bought a year ago, held to now".</div>
       <div class="tablebar">
         <div class="screens"><span class="wtpick-k">Try a screen</span><div id="screens" class="chips"></div></div>
@@ -283,6 +287,7 @@
   </div>
 
   <script src="{{ asset('company.js') }}"></script>
+  <script src="{{ asset('today.js') }}"></script>
   <script src="{{ asset('app.js') }}"></script>
 </body>
 </html>

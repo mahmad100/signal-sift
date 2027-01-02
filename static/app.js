@@ -69,7 +69,8 @@ const State = {
   wtSecView: "bars",          // Weights view: sector card 'bars' | 'lines'
   wtCmpView: "chart",         // Weights view: basket card 'chart' | 'table'
   wtCompare: [null, null, null], // Weights view: ready-made baskets overlaid, by colour slot
-  active: "stocks",
+  active: "today",
+  todayOver: "1D",            // Today's read: movers and sectors over '1D' | '1W'
   cols: "returns",            // stock tables: which columns show, 'returns' | 'risk'
   cursor: -1,                 // keyboard row cursor in stocks/watchlist tables
   detailTicker: null,
@@ -708,18 +709,17 @@ function renderSectors() {
   }).join("");
   $("sectorHeat").innerHTML = `<table class="heattable"><thead>${head}</thead><tbody>${body}</tbody></table>`;
 
-  // Wire clicks -> open the stocks tab filtered to that one sector.
-  const go = (secName) => {
-    STX.filters = { sector: [secName] };
-    saveTable();
-    closeColPop();
-    switchTab("stocks");
-    renderStocks();
-  };
-  document.querySelectorAll(".secrow").forEach((el) =>
-    el.onclick = () => go(el.dataset.sector));
-  document.querySelectorAll(".secrow2").forEach((el) =>
-    el.onclick = () => go(el.dataset.sector));
+  document.querySelectorAll(".secrow, .secrow2").forEach((el) =>
+    el.onclick = () => openSector(el.dataset.sector));
+}
+
+// Open the stocks tab filtered to one sector.
+function openSector(name) {
+  STX.filters = { sector: [name] };
+  saveTable();
+  closeColPop();
+  switchTab("stocks");
+  renderStocks();
 }
 
 // ---------------- Weights view (index-weight visualizer) ----------------
@@ -1558,7 +1558,7 @@ async function openDetail(ticker) {
     p._peers = computePeers(baseRow ? baseRow.sector : p.identity.sector, ticker);
     const on = isWatched(ticker);
     $("detailBody").innerHTML =
-      `<button class="back linkbtn" id="detailBack">← Back to list</button>` +
+      `<button class="back linkbtn" id="detailBack">${backLabel()}</button>` +
       `<button id="detailStar" class="watchbtn ${on ? "on" : ""}">${on ? "★ Watching" : "☆ Add to watchlist"}</button>` +
       `<button id="detailBasket" class="watchbtn"></button>` +
       `<a class="ext pblink" href="/company/${encodeURIComponent(ticker)}" target="_blank" rel="noopener">Open standalone ↗</a>` +
@@ -1571,12 +1571,13 @@ async function openDetail(ticker) {
     $("detailBasket").onclick = () => { toggleBasket(ticker); paintDetailBasket(ticker); };
   } catch (e) {
     if (State.detailTicker !== ticker) return;
-    $("detailBody").innerHTML = `<button class="back linkbtn" id="detailBack">← Back to list</button>` +
+    $("detailBody").innerHTML = `<button class="back linkbtn" id="detailBack">${backLabel()}</button>` +
       `<p class="na">Couldn't load ${esc(ticker)}: ${esc(e.message)}</p>`;
     $("detailBack").onclick = backToList;
   }
 }
-// The list you came from: stocks, watchlist, sectors or weights.
+const backLabel = () => (State.listTab === "today" ? "← Back to Today's read" : "← Back to list");
+// The tab you came from: today, stocks, watchlist, sectors or weights.
 function backToList() { switchTab(State.listTab || "stocks"); }
 
 // ---------------- Command palette (Cmd/Ctrl-K, /) ----------------
@@ -1586,6 +1587,7 @@ const Cmd = { open: false, results: [], sel: 0 };
 
 function paletteActions() {
   return [
+    { type: "nav", label: "Go to Today's read", hint: "tab", run: () => switchTab("today") },
     { type: "nav", label: "Go to Individual stocks", hint: "tab", run: () => switchTab("stocks") },
     { type: "nav", label: "Go to Watchlist", hint: "tab", run: () => switchTab("watchlist") },
     { type: "nav", label: "Go to Sectors", hint: "tab", run: () => switchTab("sectors") },
@@ -1727,13 +1729,14 @@ function switchTab(name) {
   clearCursor();
   closeColPop();
   State.active = name;
-  ["stocks", "watchlist", "sectors", "weights", "detail"].forEach((v) => {
+  ["today", "stocks", "watchlist", "sectors", "weights", "detail"].forEach((v) => {
     $("view-" + v).classList.toggle("hidden", v !== name);
   });
   document.querySelectorAll(".tab").forEach((t) => {
     t.classList.toggle("active", t.dataset.tab === name);
     if (t.dataset.tab === name) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current");
   });
+  if (name === "today") renderToday();
   if (name === "sectors") renderSectors();
   if (name === "watchlist") renderWatchlist();
   if (name === "weights") renderWeights();
@@ -1743,7 +1746,7 @@ function switchTab(name) {
 // ---------------- URL routing (deep links) ----------------
 // Mirror the active view into location.hash so a stock or tab survives a
 // refresh and is bookmarkable, and browser back/forward navigate the app.
-//   #/stocks  #/watchlist  #/sectors  #/company/<TICKER>
+//   #/today  #/stocks  #/watchlist  #/sectors  #/company/<TICKER>
 let routing = false;   // true while acting on a URL: tidy it in place, don't add history
 function currentHash() {
   if (State.active === "detail" && State.detailTicker)
@@ -1767,7 +1770,7 @@ function routeHash() {
     try { t = decodeURIComponent(parts[1]).toUpperCase(); } catch (e) {}   // malformed %-escape
     if (TICKER_RE.test(t)) { openDetail(t); return; }
   }
-  switchTab(["watchlist", "sectors", "weights", "stocks"].includes(parts[0]) ? parts[0] : "stocks");
+  switchTab(["stocks", "watchlist", "sectors", "weights"].includes(parts[0]) ? parts[0] : "today");
 }
 
 // ---------------- Boot + events ----------------
@@ -1795,8 +1798,10 @@ const REFRESH_WAIT_MS = 6 * 60 * 1000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function redrawAll() {
+  tdNoteVisit();
   setMeta();
   renderStocks();
+  if (State.active === "today") renderToday();
   if (State.active === "sectors") renderSectors();
   if (State.active === "weights") renderWeights();
   if (State.active === "watchlist") renderWatchlist();
@@ -1871,13 +1876,13 @@ async function boot() {
   updateBasketCount();
   syncControlsFromState();
 
-  // The wordmark is home: back to Individual stocks (and to the top of it).
-  // The href alone would be a no-op when we're already on #/stocks, hence the handler.
+  // The wordmark is home: back to Today's read (and to the top of it).
+  // The href alone would be a no-op when we're already on #/today, hence the handler.
   const brand = document.querySelector(".brand");
   if (brand) brand.addEventListener("click", (e) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;  // let
     e.preventDefault();                                        // modified clicks open a tab
-    switchTab("stocks");
+    switchTab("today");
     window.scrollTo({ top: 0, behavior: "smooth" });
   });
 
@@ -2078,8 +2083,7 @@ async function boot() {
   if (cached) {
     State.base = cached;
     WINDOWS = cached.meta.windows || WINDOWS;
-    setMeta();
-    renderStocks();
+    redrawAll();
     freshenIfStale();   // deliberately not awaited: paint now, adopt newer data when it lands
   } else {
     await firstLoad();

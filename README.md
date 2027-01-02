@@ -49,6 +49,12 @@ bottom matter, and why this is a tool for finding the question, not the answer.
   ticker and company, a sector checklist, and min/max for price and every return
   window (e.g. "1Y above +30%", "5Y below −20%"). Active filters are marked; the
   whole set persists across refreshes and is the basis for saved screens.
+- **Today's read**: the front page. The market in one line, the biggest moves with context
+  (how unusual the move is for that stock, how far it is from its high), the strongest and
+  weakest sectors, and a few names from each ready-made screen. Every sentence comes from
+  the numbers by fixed rules.
+- **Since your last visit**: how your watchlist moved and which stocks entered or left each
+  screen since the last prices you saw. Remembered in your browser only; no account.
 - **Ready-made screens**: one click for "Big and going nowhere", "Dead money", "Stalled
   winners", "Momentum leaders", "Far below their high" or "Steady climbers". Each is a set
   of ordinary column filters, so you can click one and then adjust it; click it again to
@@ -289,7 +295,7 @@ Signal Sift/
 │   ├── cache.py            # TTL JSON cache under data/
 │   └── app.py              # Flask routes + API
 ├── templates/{index.html, company.html}   # index.html opens with the intro splash overlay
-└── static/{styles.css, app.js, company.js}   # app.js = SPA, company.js = shared profile renderer
+└── static/{styles.css, app.js, today.js, company.js}   # app.js = SPA, today.js = front page, company.js = shared profile renderer
 ```
 
 ## Uptime check
@@ -302,7 +308,7 @@ hand with `python scripts/uptime.py [url]`.
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests   # returns, data guards, routes
-node --test tests/frontend.test.js                         # profile rendering + escaping
+node --test tests/frontend.test.js tests/today.test.js     # profile rendering + escaping, front page rules
 ```
 
 ## Caveats
