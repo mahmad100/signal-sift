@@ -130,6 +130,11 @@
     <!-- ============ STOCKS ============ -->
     <section id="view-stocks" class="view">
       <div class="hint tablehint">Click any column header to <b>sort</b> or <b>filter</b> it — like a spreadsheet. Every % is a trailing return ending today: <b>1Y</b> means "bought a year ago, held to now".</div>
+      <div class="tablebar">
+        <div class="screens"><span class="wtpick-k">Try a screen</span><div id="screens" class="chips"></div></div>
+        <div id="stxCols" class="seg" role="group" aria-label="Columns to show"></div>
+      </div>
+      <p id="screenNote" class="screennote hidden"></p>
       <div id="status-line" class="status" role="status"></div>
       <div class="tablewrap">
         <table id="grid"><thead><tr id="headRow"></tr></thead><tbody id="rows"></tbody></table>
@@ -139,7 +144,8 @@
     <!-- ============ WATCHLIST ============ -->
     <section id="view-watchlist" class="view hidden">
       <div class="hint tablehint">★ any stock in the Individual stocks tab or on its detail page to track it here. Click a column header to sort or filter.</div>
-      <div id="wl-status" class="status"></div>
+      <div class="tablebar"><div id="wl-status" class="status"></div>
+        <div id="wlCols" class="seg" role="group" aria-label="Columns to show"></div></div>
       <div id="wlEmpty" class="empty hidden">
         <div class="empty-star">★</div>
         <p>Your watchlist is empty.</p>

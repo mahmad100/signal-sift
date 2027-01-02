@@ -497,15 +497,21 @@ tbody tr.rowsel { background: var(--panel2); box-shadow: inset 3px 0 0 var(--acc
 .bchk.on { background: var(--accent); color: var(--oncolor); border-color: var(--accent); }
 .bchk.off { color: var(--muted); }
 
+/* Ready-made screens + the column switch above the stock tables */
+.tablebar { display: flex; gap: 12px 20px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding-top: 10px; }
+.screens { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.screens .wtpick-k { padding: 0; }
+.screennote { margin: 10px 2px 0; font-size: 13.5px; }
+
 /* ===== Table headers that stay put =====
    A horizontally scrolling wrapper captures position:sticky. Where the table fits,
    drop the wrapper's scroll so headers stick to the page; where it doesn't, let the
    wrapper scroll both ways and pin the ticker column too. */
-@media (min-width: 1300px) {
+@media (min-width: 1360px) {
   #view-stocks .tablewrap, #view-watchlist .tablewrap { overflow: visible; }
   #view-stocks thead th, #view-watchlist thead th { z-index: 2; }
 }
-@media (max-width: 1299px) {
+@media (max-width: 1359px) {
   #view-stocks .tablewrap, #view-watchlist .tablewrap { max-height: 85vh; overflow: auto; }
   #view-stocks thead th, #view-watchlist thead th { z-index: 2; }
   #view-stocks .tablewrap :is(th, td):nth-child(2), #view-watchlist .tablewrap :is(th, td):nth-child(2) {

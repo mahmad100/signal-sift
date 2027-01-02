@@ -115,6 +115,25 @@ def trailing_returns(series: pd.Series, windows=None) -> dict:
     return out
 
 
+def risk(series: pd.Series) -> dict:
+    """How far below its 1-year high a name closed, and how much it swings.
+
+    off_high   : latest close / highest close of the past year - 1 (0 = at the high)
+    volatility : standard deviation of daily returns over that year, annualised
+    Both use the same dividend-adjusted closes as the returns.
+    """
+    s = series.dropna()
+    if s.empty:
+        return {"off_high": None, "volatility": None}
+    year = s[s.index >= s.index[-1] - timedelta(days=365)]
+    daily = year.pct_change().dropna()
+    return {
+        "off_high": float(year.iloc[-1] / year.max() - 1.0),
+        # Under ~3 months of trading says little about a year.
+        "volatility": float(daily.std() * 252 ** 0.5) if len(daily) >= 60 else None,
+    }
+
+
 def latest_price(series: pd.Series):
     s = series.dropna()
     return float(s.iloc[-1]) if not s.empty else None

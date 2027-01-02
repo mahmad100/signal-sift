@@ -138,6 +138,7 @@ def _live_screen():
             "price": round(price, 2),
             "returns": {k: rets[k] for k in config.WINDOWS},
             "excess": excess,
+            **prices.risk(series),
             "stalled_windows": stalled,
             "stall_score": len(stalled),
         })

@@ -49,6 +49,13 @@ bottom matter, and why this is a tool for finding the question, not the answer.
   ticker and company, a sector checklist, and min/max for price and every return
   window (e.g. "1Y above +30%", "5Y below −20%"). Active filters are marked; the
   whole set persists across refreshes and is the basis for saved screens.
+- **Ready-made screens**: one click for "Big and going nowhere", "Dead money", "Stalled
+  winners", "Momentum leaders", "Far below their high" or "Steady climbers". Each is a set
+  of ordinary column filters, so you can click one and then adjust it; click it again to
+  get your own filters back.
+- **Size & risk columns**: company size, 1-year return against SPY, distance from the
+  1-year high and yearly volatility ("Swings"). Switch between these and the full set of
+  return windows above the table.
 - **Sector overview**: median return per GICS sector with a diverging bar chart
   and an up/down count per sector. Click a sector to filter the table to it.
 - **Index-weight visualizer** (Weights tab): each stock's and sector's

@@ -70,6 +70,7 @@ const State = {
   wtCmpView: "chart",         // Weights view: basket card 'chart' | 'table'
   wtCompare: [null, null, null], // Weights view: ready-made baskets overlaid, by colour slot
   active: "stocks",
+  cols: "returns",            // stock tables: which columns show, 'returns' | 'risk'
   cursor: -1,                 // keyboard row cursor in stocks/watchlist tables
   detailTicker: null,
   detailCache: {},            // ticker -> profile (also mirrored to localStorage)
@@ -150,10 +151,10 @@ function loadFilters() {
 // Per-column sort + filter for the two spreadsheet-style tables. This is the
 // state a future "saved screens" feature would name and persist.
 const DEFAULT_SORT = { key: "1Y", dir: "desc" };
-const STX = { key: "stx", headEl: "headRow", bodyEl: "rows", statusEl: "status-line",
+const STX = { key: "stx", headEl: "headRow", bodyEl: "rows", statusEl: "status-line", colsEl: "stxCols",
               noun: "names", sort: { ...DEFAULT_SORT }, filters: {},
               scope: () => (State.base ? State.base.rows : []) };
-const WL  = { key: "wl", headEl: "wlHead", bodyEl: "wlRows", statusEl: "wl-status",
+const WL  = { key: "wl", headEl: "wlHead", bodyEl: "wlRows", statusEl: "wl-status", colsEl: "wlCols",
               noun: "watched", sort: { ...DEFAULT_SORT }, filters: {},
               scope: () => (State.base ? State.base.rows.filter((r) => State.watchlist.has(r.ticker)) : []) };
 
@@ -161,12 +162,14 @@ function saveTable() {
   safeSave("ss-table", JSON.stringify({
     stx: { sort: STX.sort, filters: STX.filters },
     wl:  { sort: WL.sort,  filters: WL.filters },
+    cols: State.cols,
   }));
 }
 function loadTable() {
   try {
     const t = JSON.parse(localStorage.getItem("ss-table")) || {};
     if (t.stx) { STX.sort = t.stx.sort || STX.sort; STX.filters = t.stx.filters || {}; }
+    State.cols = t.cols === "risk" ? "risk" : "returns";
     if (t.wl)  { WL.sort  = t.wl.sort  || WL.sort;  WL.filters  = t.wl.filters  || {}; }
   } catch (e) {}
 }
@@ -231,11 +234,101 @@ function tableCols() {
       cell: (r) => `<td>${esc(r.sector || "")}</td>` },
     { key: "price",  label: "Price",   kind: "money", num: true, get: (r) => r.price,
       cell: (r) => `<td class="num">$${Number(r.price).toFixed(2)}</td>` },
+    { key: "size",   label: "Size",    kind: "cap",   num: true, get: companySize,
+      tip: "What the whole company is worth on the market",
+      cell: (r) => `<td class="num">${sizeText(companySize(r))}</td>` },
     ...WINDOWS.map((w) => ({
       key: w, label: w, kind: "pct", num: true, get: (r) => r.returns[w],
+      view: RISK_WINDOWS.includes(w) ? null : "returns",
       cell: (r) => `<td class="num">${pct(r.returns[w])}</td>`,
     })),
+    { key: "vsspy", label: "1Y vs SPY", kind: "pct", num: true, view: "risk", get: (r) => (r.excess || {})["1Y"],
+      tip: "1-year return minus the S&P 500 fund's, in points",
+      cell: (r) => `<td class="num">${pct((r.excess || {})["1Y"])}</td>` },
+    { key: "off_high", label: "From high", kind: "pct", num: true, view: "risk", get: (r) => r.off_high,
+      tip: "How far the last close is below the highest close of the past year",
+      cell: (r) => `<td class="num">${plainPct(r.off_high)}</td>` },
+    { key: "volatility", label: "Swings", kind: "pct", num: true, view: "risk", get: (r) => r.volatility,
+      tip: "Yearly volatility: how much the price typically moves around. Around 15-25% is calm for a stock, above 40% is wild",
+      cell: (r) => `<td class="num">${plainPct(r.volatility)}</td>` },
   ];
+}
+// The table shows one set of columns at a time so it fits the page. Filters and
+// sorting still work on columns that aren't showing.
+const RISK_WINDOWS = ["1M", "1Y", "5Y"];   // returns that stay in the Size & risk view
+const visibleCols = () => tableCols().filter((c) => !c.view || c.view === State.cols);
+const plainPct = (v) => (v == null ? '<span class="na">—</span>' : `${v < -0.0005 ? "−" : ""}${Math.abs(v * 100).toFixed(1)}%`);
+function sizeText(v) {
+  if (!v) return '<span class="na">—</span>';
+  return v >= 1e12 ? `$${(v / 1e12).toFixed(2)}T` : `$${(v / 1e9).toFixed(v >= 1e11 ? 0 : 1)}B`;
+}
+// Two lines of one company (Alphabet, Fox, News Corp) each carry only their own
+// class's value, which is right for index weights. Size means the company, so add them.
+let sizeFor = null, sizeMap = null;
+function companySize(r) {
+  if (sizeFor !== State.base) {
+    sizeFor = State.base; sizeMap = {};
+    State.base.rows.forEach((x) => { const k = companyName(x); sizeMap[k] = (sizeMap[k] || 0) + (x.market_cap || 0); });
+  }
+  return sizeMap[companyName(r)] || null;
+}
+const companyName = (r) => (r.name || r.ticker).replace(/\s*\(Class [A-Z]\)\s*$/i, "");
+
+// ---------------- Ready-made screens ----------------
+// Each is just a set of column filters plus a sort, written in the same form the
+// header popovers save, so a visitor can click one and then adjust it.
+const SCREENS = [
+  { id: "bigflat", label: "Big and going nowhere", note: "Companies worth over $100B that moved less than 5% either way in a year.",
+    cols: "risk", sort: { key: "size", dir: "desc" }, filters: { size: { min: 1e11 }, "1Y": { min: -0.05, max: 0.05 } } },
+  { id: "dead", label: "Dead money", note: "Roughly where they were five years ago (between -20% and +10%), and no better than +10% this year.",
+    cols: "returns", sort: { key: "size", dir: "desc" }, filters: { "5Y": { min: -0.2, max: 0.1 }, "1Y": { max: 0.1 } } },
+  { id: "stalled", label: "Stalled winners", note: "Up over 80% in five years, but 5% or less in the last one.",
+    cols: "returns", sort: { key: "5Y", dir: "desc" }, filters: { "5Y": { min: 0.8 }, "1Y": { max: 0.05 } } },
+  { id: "momentum", label: "Momentum leaders", note: "Still climbing: up over 10% in 3 months, 15% in 6 and 30% in a year.",
+    cols: "returns", sort: { key: "6M", dir: "desc" }, filters: { "3M": { min: 0.1 }, "6M": { min: 0.15 }, "1Y": { min: 0.3 } } },
+  { id: "beaten", label: "Far below their high", note: "At least 30% under their highest close of the past year.", needs: "off_high",
+    cols: "risk", sort: { key: "size", dir: "desc" }, filters: { off_high: { max: -0.3 } } },
+  { id: "steady", label: "Steady climbers", note: "Up over 10% this year and 50% in five, without big swings (under 22% a year).", needs: "volatility",
+    cols: "risk", sort: { key: "5Y", dir: "desc" }, filters: { volatility: { max: 0.22 }, "1Y": { min: 0.1 }, "5Y": { min: 0.5 } } },
+];
+const hasField = (f) => !f || State.base.rows.some((r) => r[f] != null);
+const sameFilters = (a, b) => {
+  const on = (f) => Object.keys(f).filter((k) => activeFilter(f[k])).sort();
+  const ka = on(a), kb = on(b);
+  return ka.join() === kb.join() && ka.every((k) => ["min", "max"].every((m) => (a[k][m] ?? null) === (b[k][m] ?? null)) &&
+    !Array.isArray(a[k]) && typeof a[k] === "object");
+};
+const currentScreen = () => SCREENS.find((s) => sameFilters(STX.filters, s.filters));
+
+function applyScreen(id) {
+  const s = SCREENS.find((x) => x.id === id), cur = currentScreen();
+  if (cur === s) {
+    // Second click: put back whatever was there before.
+    const b = STX.before || { sort: { ...DEFAULT_SORT }, filters: {}, cols: State.cols };
+    STX.sort = b.sort; STX.filters = b.filters; State.cols = b.cols; STX.before = null;
+  } else {
+    if (!cur) STX.before = { sort: STX.sort, filters: STX.filters, cols: State.cols };
+    STX.sort = { ...s.sort };
+    STX.filters = JSON.parse(JSON.stringify(s.filters));
+    State.cols = s.cols;
+  }
+  saveTable(); paint(STX);
+}
+
+function paintTableBar(ctx) {
+  const seg = $(ctx.colsEl), hasRisk = hasField("off_high");
+  wtSegs(ctx.colsEl, State.cols, [["returns", "Returns"], ["risk", hasRisk ? "Size & risk" : "Size"]]);
+  seg.querySelectorAll("button").forEach((b) => {
+    b.setAttribute("aria-pressed", b.dataset.v === State.cols);
+    b.onclick = () => { State.cols = b.dataset.v; saveTable(); paint(ctx); };
+  });
+  if (ctx !== STX) return;
+  const cur = currentScreen();
+  $("screens").innerHTML = SCREENS.filter((s) => hasField(s.needs)).map((s) =>
+    `<button class="wtchip${s === cur ? " on" : ""}" data-screen="${s.id}" aria-pressed="${s === cur}" title="${esc(s.note)}">${esc(s.label)}</button>`).join("");
+  $("screens").querySelectorAll("button").forEach((b) => (b.onclick = () => applyScreen(b.dataset.screen)));
+  $("screenNote").textContent = cur ? cur.note : "";
+  $("screenNote").classList.toggle("hidden", !cur);
 }
 
 // Is a stored filter value actually constraining anything?
@@ -282,7 +375,7 @@ function paintHead(ctx, cols) {
     const fl = activeFilter(ctx.filters[c.key]) ? " filtered" : "";
     const as = s ? ` aria-sort="${ctx.sort.dir === "asc" ? "ascending" : "descending"}"` : "";
     return `<th class="${c.num ? "num " : ""}colh"${as}>` +
-      `<button class="colhead${s}${fl}" data-col="${c.key}">` +
+      `<button class="colhead${s}${fl}" data-col="${c.key}"${c.tip ? ` title="${esc(c.tip)}"` : ""}>` +
       `<span class="ch-label">${c.label}</span><span class="ch-ind" aria-hidden="true"></span>` +
       `</button></th>`;
   }).join("");
@@ -311,9 +404,9 @@ function tableRow(r, cols) {
 }
 
 function paintBody(ctx, cols) {
-  const all = ctx.scope();
-  let rows = all.filter((r) => rowPasses(r, ctx.filters, cols));
-  rows = sortRows(rows, ctx.sort, cols);
+  const all = ctx.scope(), every = tableCols();
+  let rows = all.filter((r) => rowPasses(r, ctx.filters, every));
+  rows = sortRows(rows, ctx.sort, every);
 
   const tb = $(ctx.bodyEl);
   tb.innerHTML = "";
@@ -322,16 +415,18 @@ function paintBody(ctx, cols) {
   rows.forEach((r) => frag.appendChild(tableRow(r, cols)));
   tb.appendChild(frag);
 
-  const has = cols.some((c) => activeFilter(ctx.filters[c.key]));
+  const on = every.filter((c) => activeFilter(ctx.filters[c.key])), has = on.length > 0;
   $(ctx.statusEl).innerHTML =
     `Showing <b>${rows.length}</b> of ${all.length} ${ctx.noun}` +
-    (has ? ` · <button class="linkbtn" data-clearall>Clear all filters</button>` : "");
+    (has ? ` · filtered by ${on.map((c) => esc(c.label)).join(", ")} · <button class="linkbtn" data-clearall>Clear all filters</button>` : "");
   const cl = $(ctx.statusEl).querySelector("[data-clearall]");
   if (cl) cl.onclick = () => { ctx.filters = {}; saveTable(); closeColPop(); paint(ctx); };
 }
 
 function paint(ctx) {
-  const cols = tableCols();
+  if (!State.base) return;
+  const cols = visibleCols();
+  paintTableBar(ctx);
   paintHead(ctx, cols);
   paintBody(ctx, cols);
 }
@@ -395,8 +490,8 @@ function colPopHTML(ctx, c) {
       `<label class="cp-chk"><input type="checkbox" value="${esc(s)}" ${none || set.has(s) ? "checked" : ""}> ${esc(s)}</label>`
     ).join("") + `</div>`;
   } else {
-    const unit = c.kind === "money" ? "$" : "%";
-    const scale = c.kind === "money" ? 1 : 100;
+    const unit = { money: "$", cap: "$ billion" }[c.kind] || "%";
+    const scale = { money: 1, cap: 1e-9 }[c.kind] || 100;
     const mn = f && f.min != null ? +(f.min * scale).toFixed(4) : "";
     const mx = f && f.max != null ? +(f.max * scale).toFixed(4) : "";
     body = `<div class="cp-range">` +
@@ -427,7 +522,7 @@ function wireColPop(ctx, c) {
       const on = boxes.filter((b) => b.checked).map((b) => b.value);
       return on.length === 0 || on.length === boxes.length ? undefined : on;
     }
-    const scale = c.kind === "money" ? 1 : 0.01;
+    const scale = { money: 1, cap: 1e9 }[c.kind] || 0.01;
     const mn = parseFloat(val("#cpMin")), mx = parseFloat(val("#cpMax"));
     const o = {};
     if (!isNaN(mn)) o.min = mn * scale;
@@ -525,6 +620,7 @@ function renderWatchlist() {
   const empty = State.watchlist.size === 0;
   $("wlEmpty").classList.toggle("hidden", !empty);
   $("wlGrid").classList.toggle("hidden", empty);
+  $("wlCols").classList.toggle("hidden", empty);
   if (empty || !State.base) {
     $("wl-status").textContent = "";
     $("wlRows").innerHTML = "";

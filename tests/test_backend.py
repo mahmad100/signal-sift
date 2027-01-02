@@ -68,6 +68,25 @@ class Prices(unittest.TestCase):
         self.assertEqual(out["AAA"].dropna().tolist(), [1.0, 2.0])
 
 
+class Risk(unittest.TestCase):
+    def test_off_high_looks_back_one_year_only(self):
+        s = pd.Series([500.0, 100.0, 80.0],
+                      index=pd.to_datetime(["2025-06-01", "2026-06-01", "2026-12-31"]))
+        r = prices.risk(s)
+        self.assertAlmostEqual(r["off_high"], -0.20)
+        self.assertIsNone(r["volatility"])   # far too few days to say
+
+    def test_volatility_is_annualised(self):
+        vals = [100.0]
+        for i in range(200):
+            vals.append(vals[-1] * (1.01 if i % 2 else 0.99))
+        r = prices.risk(frame({"A": vals})["A"])
+        self.assertAlmostEqual(r["volatility"], 0.01 * 252 ** 0.5, places=3)
+
+    def test_no_prices(self):
+        self.assertEqual(prices.risk(pd.Series(dtype=float)), {"off_high": None, "volatility": None})
+
+
 class PublishGuard(unittest.TestCase):
     TODAY = dt.date(2027, 1, 2)
 
