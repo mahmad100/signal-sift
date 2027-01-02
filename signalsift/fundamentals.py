@@ -10,7 +10,7 @@ import config
 from . import cache, prices
 
 # Bump when the shape of the returned dict changes → old caches auto-invalidate.
-_SCHEMA = 2
+_SCHEMA = 3
 
 
 def _row(df, *names):
@@ -61,8 +61,9 @@ def get(ticker: str) -> dict:
         inc, cf, bs = tk.income_stmt, tk.cashflow, tk.balance_sheet
 
         if inc is None or inc.empty:
+            # Not cached: Yahoo also answers "empty" when it is refusing us, and
+            # this cache lasts 30 days. company.profile holds it for minutes.
             result["error"] = "No financial statements available."
-            cache.set(key, result, version=_SCHEMA)
             return result
 
         # Fiscal columns newest→oldest; reverse to oldest→newest for charts.
@@ -135,6 +136,7 @@ def get(ticker: str) -> dict:
         })
     except Exception as exc:  # noqa: BLE001
         result["error"] = str(exc)
+        return result   # a failure is not data; don't keep it for 30 days
 
     cache.set(key, result, version=_SCHEMA)
     return result

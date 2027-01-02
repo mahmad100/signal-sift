@@ -119,9 +119,8 @@ bottom matter, and why this is a tool for finding the question, not the answer.
 
   | Layer | Refreshes every |
   |-------|-----------------|
-  | Prices / screen | 6 hours |
-  | Profile, news, analysts | 24 hours |
-  | 5-year price history | 3 days |
+  | Prices / screen, company pages, 5-year history | 6 hours |
+  | News, analysts, filings | 24 hours |
   | **Financial statements** | **30 days** |
   | Implied shares (index weights) | 30 days |
 
@@ -285,6 +284,12 @@ Signal Sift/
 ├── templates/{index.html, company.html}   # index.html opens with the intro splash overlay
 └── static/{styles.css, app.js, company.js}   # app.js = SPA, company.js = shared profile renderer
 ```
+
+## Uptime check
+
+The `Uptime check` Action loads the live site every four hours: the home page, routing, the
+screen (size and price date) and a real company page. A failed run is the alert. Run it by
+hand with `python scripts/uptime.py [url]`.
 
 ## Tests
 

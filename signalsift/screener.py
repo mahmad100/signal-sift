@@ -210,6 +210,19 @@ def run_screen(force: bool = False) -> dict:
     }
 
 
+def canonical(ticker):
+    """The screen's spelling of a ticker (BRK-B -> BRK.B), or None if it isn't in
+    the index. Never triggers a pull; with no screen on disk, anything goes."""
+    payload = cache.get(_CACHE_KEY, config.SCREEN_TTL) or _load_precomputed() or {}
+    known = {r["ticker"] for r in payload.get("rows", [])}
+    if not known:
+        return ticker
+    for t in (ticker, ticker.replace("-", ".")):
+        if t in known:
+            return t
+    return None
+
+
 def _resolve_ceiling(payload, ceiling):
     return payload["stall_ceiling"] if ceiling is None else ceiling
 

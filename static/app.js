@@ -7,14 +7,41 @@ let WINDOWS = ["1D", "1W", "1M", "3M", "6M", "9M", "1Y", "2Y", "3Y", "4Y", "5Y"]
 
 // Bump when the cached payload shape changes; stale local caches self-purge.
 // Keep in step with the server schema stamps in company.py / fundamentals.py.
-const APP_SCHEMA = "8";
+const APP_SCHEMA = "9";
 function purgeStaleCaches() {
   if (localStorage.getItem("ss-schema") === APP_SCHEMA) return;
   // Drop data caches + the retired filter-bar keys; keep theme + the new ss-table.
   ["ss-base", "ss-filters", "ss-wlover"].concat(
     Object.keys(localStorage).filter((k) => k.startsWith("ss-co-"))
   ).forEach((k) => localStorage.removeItem(k));
-  localStorage.setItem("ss-schema", APP_SCHEMA);
+  safeSave("ss-schema", APP_SCHEMA);
+}
+
+// Every write goes through here. Saved company pages are the only bulky thing we
+// keep, so if the browser says it's full, drop those and try once more. A failed
+// save must never stop the click that caused it from updating the screen.
+const MAX_PROFILES = 40;
+function profileKeys() { return Object.keys(localStorage).filter((k) => k.startsWith("ss-co-")); }
+function safeSave(key, val) {
+  try { localStorage.setItem(key, val); return true; } catch (e) {}
+  try { profileKeys().forEach((k) => localStorage.removeItem(k)); localStorage.setItem(key, val); return true; }
+  catch (e) { return false; }
+}
+function trimProfiles() {
+  const age = (k) => { try { return JSON.parse(localStorage.getItem(k)).ts || 0; } catch (e) { return 0; } };
+  const keys = profileKeys();
+  if (keys.length <= MAX_PROFILES) return;
+  keys.map((k) => [age(k), k]).sort((a, b) => a[0] - b[0])
+    .slice(0, keys.length - MAX_PROFILES).forEach(([, k]) => localStorage.removeItem(k));
+}
+
+// Site-wide message line under the tabs, visible from every view.
+let noticeT = null;
+function setNotice(html, hideAfterMs) {
+  clearTimeout(noticeT);
+  $("notice").innerHTML = html || "";
+  $("notice").classList.toggle("hidden", !html);
+  if (html && hideAfterMs) noticeT = setTimeout(() => setNotice(""), hideAfterMs);
 }
 
 function pct(v, d = 1) {
@@ -61,7 +88,7 @@ function loadWatchlist() {
   catch (e) { State.watchlist = new Set(); }
 }
 function saveWatchlist() {
-  localStorage.setItem("ss-watchlist", JSON.stringify([...State.watchlist]));
+  safeSave("ss-watchlist", JSON.stringify([...State.watchlist]));
 }
 const isWatched = (t) => State.watchlist.has(t);
 
@@ -70,25 +97,28 @@ function loadBasket() {
   catch (e) { State.basket = new Set(); }
 }
 function saveBasket() {
-  localStorage.setItem("ss-basket", JSON.stringify([...State.basket]));
+  safeSave("ss-basket", JSON.stringify([...State.basket]));
 }
 
 function saveBase() {
-  try { localStorage.setItem("ss-base", JSON.stringify(State.base)); } catch (e) {}
+  safeSave("ss-base", JSON.stringify(State.base));
 }
 function loadBase() {
-  try { return JSON.parse(localStorage.getItem("ss-base")); } catch (e) { return null; }
+  try {
+    const b = JSON.parse(localStorage.getItem("ss-base"));
+    return b && Array.isArray(b.rows) && b.rows.length && b.meta ? b : null;
+  } catch (e) { return null; }
 }
 function saveFilters() {
-  localStorage.setItem("ss-secover", State.secOver);
-  localStorage.setItem("ss-wtover", State.wtOver);
-  localStorage.setItem("ss-wtscheme", State.wtScheme);
-  localStorage.setItem("ss-wtsecview", State.wtSecView);
-  localStorage.setItem("ss-wtcmpview", State.wtCmpView);
-  localStorage.setItem("ss-wtcompare", JSON.stringify(State.wtCompare));
-  localStorage.setItem("ss-spyout", JSON.stringify([...State.spyOut]));
-  localStorage.setItem("ss-spyrange", JSON.stringify(State.spyRange));
-  localStorage.setItem("ss-spyalone", State.spyAlone ? "1" : "");
+  safeSave("ss-secover", State.secOver);
+  safeSave("ss-wtover", State.wtOver);
+  safeSave("ss-wtscheme", State.wtScheme);
+  safeSave("ss-wtsecview", State.wtSecView);
+  safeSave("ss-wtcmpview", State.wtCmpView);
+  safeSave("ss-wtcompare", JSON.stringify(State.wtCompare));
+  safeSave("ss-spyout", JSON.stringify([...State.spyOut]));
+  safeSave("ss-spyrange", JSON.stringify(State.spyRange));
+  safeSave("ss-spyalone", State.spyAlone ? "1" : "");
 }
 function loadFilters() {
   State.secOver = localStorage.getItem("ss-secover") || "1Y";
@@ -110,7 +140,9 @@ function loadFilters() {
   } catch (e) { State.spyOut = firstOut(); }
   try {
     const r = JSON.parse(localStorage.getItem("ss-spyrange"));
-    State.spyRange = r && (SPY_RANGES.includes(r.k) || /^\d{4}-\d\d-\d\d$/.test(r.from || "")) ? r : { k: "1Y" };
+    // Hand-typed dates are kept for a week; restored months later they just look broken.
+    const typed = r && /^\d{4}-\d\d-\d\d$/.test(r.from || "") && Date.now() - (r.at || 0) < 7 * 864e5;
+    State.spyRange = r && (SPY_RANGES.includes(r.k) || typed) ? r : { k: "1Y" };
   } catch (e) { State.spyRange = { k: "1Y" }; }
   State.spyAlone = localStorage.getItem("ss-spyalone") === "1";
 }
@@ -126,7 +158,7 @@ const WL  = { key: "wl", headEl: "wlHead", bodyEl: "wlRows", statusEl: "wl-statu
               scope: () => (State.base ? State.base.rows.filter((r) => State.watchlist.has(r.ticker)) : []) };
 
 function saveTable() {
-  localStorage.setItem("ss-table", JSON.stringify({
+  safeSave("ss-table", JSON.stringify({
     stx: { sort: STX.sort, filters: STX.filters },
     wl:  { sort: WL.sort,  filters: WL.filters },
   }));
@@ -149,7 +181,9 @@ async function fetchBase(force = false) {
   const url = "/api/screen?status=all&over=1Y&direction=desc&ceiling=0.05" +
               (force ? "&refresh=1" : "");
   const res = await fetch(url);
+  if (!res.ok) throw new Error(`the server answered ${res.status}`);
   const data = await res.json();
+  if (!Array.isArray(data.rows) || !data.rows.length) throw new Error("the server sent no stocks");
   State.base = {
     rows: data.rows,
     meta: {
@@ -190,7 +224,7 @@ function judge(row, w) {
 function tableCols() {
   return [
     { key: "ticker", label: "Ticker",  kind: "text",  get: (r) => r.ticker,
-      cell: (r) => `<td class="tk">${r.ticker}</td>` },
+      cell: (r) => `<td class="tk"><a href="#/company/${encodeURIComponent(r.ticker)}">${esc(r.ticker)}</a></td>` },
     { key: "name",   label: "Company", kind: "text",  get: (r) => r.name || "",
       cell: (r) => `<td>${esc(r.name || "")}</td>` },
     { key: "sector", label: "Sector",  kind: "enum",  get: (r) => r.sector || "",
@@ -237,8 +271,7 @@ function sortRows(rows, sort, cols) {
   return rows.sort((a, b) => {
     let av = c.get(a), bv = c.get(b);
     if (text) return dir * String(av).toLowerCase().localeCompare(String(bv).toLowerCase());
-    av = av == null ? -Infinity : av;
-    bv = bv == null ? -Infinity : bv;
+    if (av == null || bv == null) return (av == null) - (bv == null);   // blanks last, either way
     return dir * (av - bv);
   });
 }
@@ -247,7 +280,8 @@ function paintHead(ctx, cols) {
   const th = cols.map((c) => {
     const s = ctx.sort.key === c.key ? (ctx.sort.dir === "asc" ? " up" : " down") : "";
     const fl = activeFilter(ctx.filters[c.key]) ? " filtered" : "";
-    return `<th class="${c.num ? "num " : ""}colh">` +
+    const as = s ? ` aria-sort="${ctx.sort.dir === "asc" ? "ascending" : "descending"}"` : "";
+    return `<th class="${c.num ? "num " : ""}colh"${as}>` +
       `<button class="colhead${s}${fl}" data-col="${c.key}">` +
       `<span class="ch-label">${c.label}</span><span class="ch-ind" aria-hidden="true"></span>` +
       `</button></th>`;
@@ -263,9 +297,15 @@ function tableRow(r, cols) {
   tr.dataset.tk = r.ticker;
   const on = isWatched(r.ticker);
   tr.innerHTML =
-    `<td class="starcell"><span class="star ${on ? "on" : "off"}" title="Watchlist">${on ? "★" : "☆"}</span></td>` +
+    `<td class="starcell"><button class="star ${on ? "on" : "off"}" title="Watchlist" aria-label="Watch ${esc(r.ticker)}" aria-pressed="${on}">${on ? "★" : "☆"}</button></td>` +
     cols.map((c) => c.cell(r)).join("");
-  tr.onclick = () => openDetail(r.ticker);
+  tr.onclick = (e) => {
+    if (e.target.closest("a")) {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;   // let the browser open a tab
+      e.preventDefault();
+    }
+    openDetail(r.ticker);
+  };
   tr.querySelector(".star").onclick = (e) => { e.stopPropagation(); toggleWatch(r.ticker); };
   return tr;
 }
@@ -285,7 +325,7 @@ function paintBody(ctx, cols) {
   const has = cols.some((c) => activeFilter(ctx.filters[c.key]));
   $(ctx.statusEl).innerHTML =
     `Showing <b>${rows.length}</b> of ${all.length} ${ctx.noun}` +
-    (has ? ` · <span class="linkbtn" data-clearall>Clear all filters</span>` : "");
+    (has ? ` · <button class="linkbtn" data-clearall>Clear all filters</button>` : "");
   const cl = $(ctx.statusEl).querySelector("[data-clearall]");
   if (cl) cl.onclick = () => { ctx.filters = {}; saveTable(); closeColPop(); paint(ctx); };
 }
@@ -298,12 +338,16 @@ function paint(ctx) {
 
 // ---------------- Column sort/filter popover ----------------
 let popCtx = null, popColKey = null;
+let popFlush = null;   // applies a filter that was typed but hasn't landed yet
+function flushPop() { const f = popFlush; popFlush = null; if (f) f(); }
+const headBtn = (ctx, key) => $(ctx.headEl).querySelector(`[data-col="${key}"]`);
 
 function openColPop(ctx, colKey, btnEl) {
   const cols = tableCols();
   const c = cols.find((x) => x.key === colKey);
   if (!c) return;
   const pop = $("colpop");
+  if (popFlush) { flushPop(); btnEl = headBtn(ctx, colKey) || btnEl; }   // the header was redrawn
   if (popCtx === ctx && popColKey === colKey && !pop.classList.contains("hidden")) {
     closeColPop();
     return;
@@ -313,14 +357,23 @@ function openColPop(ctx, colKey, btnEl) {
   pop.classList.remove("hidden");
   const r = btnEl.getBoundingClientRect();
   const w = pop.offsetWidth || 220;
-  pop.style.top = Math.round(r.bottom + 4) + "px";
+  // Keep it on screen: start under the header, move up if there's no room.
+  const room = window.innerHeight - 8, top = Math.max(8, Math.min(r.bottom + 4, room - pop.scrollHeight));
+  pop.style.top = Math.round(top) + "px";
+  pop.style.maxHeight = Math.round(room - top) + "px";
   pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 8 - w)) + "px";
   wireColPop(ctx, c);
+  const first = pop.querySelector(".cp-s");
+  if (first) first.focus({ preventScroll: true });
 }
 
-function closeColPop() {
+// refocus: put keyboard focus back on the column header it came from.
+function closeColPop(refocus) {
+  flushPop();
+  const ctx = popCtx, key = popColKey;
   $("colpop").classList.add("hidden");
   popCtx = null; popColKey = null;
+  if (refocus === true && ctx) { const b = headBtn(ctx, key); if (b) b.focus({ preventScroll: true }); }
 }
 
 function colPopHTML(ctx, c) {
@@ -360,7 +413,7 @@ function colPopHTML(ctx, c) {
 function wireColPop(ctx, c) {
   const pop = $("colpop");
   let t = null;
-  const cancel = () => { if (t) { clearTimeout(t); t = null; } };
+  const cancel = () => { if (t) { clearTimeout(t); t = null; } popFlush = null; };
 
   const val = (sel) => { const el = pop.querySelector(sel); return el ? el.value : ""; };
 
@@ -390,7 +443,7 @@ function wireColPop(ctx, c) {
     else ctx.filters[c.key] = v;
     saveTable();
     paint(ctx);
-    if (close) closeColPop();
+    if (close) closeColPop(true);
   }
 
   // Wire the escape hatches (Clear / Done / sort) FIRST and each in its own try,
@@ -406,22 +459,21 @@ function wireColPop(ctx, c) {
     // Clear undoes everything this popover did to the column — including a sort
     // it owns. Revert to the table default so the ▲/▼ indicator goes away.
     if (ctx.sort.key === c.key) ctx.sort = { ...DEFAULT_SORT };
-    saveTable(); paint(ctx); closeColPop();
+    saveTable(); paint(ctx); closeColPop(true);
   });
   wire(".cp-done", () => commit(true));
 
   try {
     pop.querySelectorAll(".cp-s").forEach((b) => {
       b.onclick = () => {
-        cancel();
         ctx.sort = { key: c.key, dir: b.dataset.dir };
-        saveTable(); paint(ctx); closeColPop();
+        commit(true);   // also keeps a filter typed a moment ago
       };
     });
   } catch (e) {}
 
   try {
-    const live = () => { cancel(); t = setTimeout(() => commit(false), 200); };
+    const live = () => { cancel(); popFlush = () => commit(false); t = setTimeout(() => commit(false), 200); };
     const onEnter = (e) => { if (e.key === "Enter") commit(true); };
     if (c.kind === "text") {
       const inp = pop.querySelector("#cpText");
@@ -454,6 +506,7 @@ function updateStars(ticker) {
   const on = isWatched(ticker);
   document.querySelectorAll(`tr[data-tk="${ticker}"] .star`).forEach((el) => {
     el.textContent = on ? "★" : "☆";
+    el.setAttribute("aria-pressed", on);
     el.classList.toggle("on", on);
     el.classList.toggle("off", !on);
   });
@@ -532,7 +585,7 @@ function renderSectors() {
     const side = v >= 0 ? "left:50%" : "right:50%";
     const pg = s.pctGrowing != null ? Math.round(s.pctGrowing * 100) : "—";
     return `<div class="secrow" data-sector="${esc(s.sector)}">
-      <div class="secname">${esc(s.sector)} <span class="na">(${s.count})</span></div>
+      <div class="secname"><button class="rowbtn">${esc(s.sector)}</button> <span class="na">(${s.count})</span></div>
       <div class="secbar"><span class="seczero"></span>
         <span class="secfill" style="${side};width:${w}%;background:${col}"></span></div>
       <div class="secval ${v == null ? "na" : v >= 0 ? "ret-up" : "ret-down"}">${pct(v)}</div>
@@ -553,7 +606,7 @@ function renderSectors() {
     }).join("");
     const b = s.best, wst = s.worst;
     return `<tr class="secrow2" data-sector="${esc(s.sector)}">
-      <td class="secname">${esc(s.sector)}</td>${cells}
+      <td class="secname"><button class="rowbtn">${esc(s.sector)}</button></td>${cells}
       <td class="num"><span class="tk">${b ? b.ticker : "—"}</span> ${b ? pct(b.returns[over]) : ""}</td>
       <td class="num"><span class="tk">${wst ? wst.ticker : "—"}</span> ${wst ? pct(wst.returns[over]) : ""}</td></tr>`;
   }).join("");
@@ -646,11 +699,18 @@ function wtEnsureHistory() {
   const gen = State.base && State.base.meta.generated_at;
   if (!gen || State.histFor === gen) return;
   State.histFor = gen;
-  fetch("/api/history").then((r) => (r.ok ? r.json() : null)).then((h) => {
-    if (!h || !h.dates || State.histFor !== gen) return;
+  $("spyLoading").textContent = "Loading price history…";
+  fetch("/api/history").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }).then((h) => {
+    if (!h.dates) throw new Error("no dates");
+    if (State.histFor !== gen) return;
     State.hist = { t: h.dates.map((d) => Date.parse(d + "T00:00:00Z")), s: h.series };
     if (State.active === "weights") renderWeights();
-  }).catch(() => {});
+  }).catch(() => {
+    if (State.histFor !== gen) return;
+    State.histFor = null;   // so the next visit, or the button, tries again
+    $("spyLoading").innerHTML = `Couldn't load the price history. <button class="linkbtn">Try again</button>`;
+    $("spyLoading").querySelector("button").onclick = wtEnsureHistory;
+  });
 }
 
 // Everything a chart over window `over` needs: timestamps `t`, and `rel(row)` →
@@ -1347,18 +1407,28 @@ function paintDetailBasket(ticker) {
   b.title = "Your basket lives on the Weights tab, where you can chart it against SPY";
 }
 
-async function loadProfile(ticker, force = false) {
-  if (!force && State.detailCache[ticker]) return State.detailCache[ticker];
-  if (!force) {
-    try {
-      const cached = JSON.parse(localStorage.getItem("ss-co-" + ticker));
-      if (cached) { State.detailCache[ticker] = cached; return cached; }
-    } catch (e) {}
-  }
+// A saved company page is good for as long as the screen it was loaded beside, and
+// never longer than this. Entries are { ts, gen, p }.
+const PROFILE_TTL_MS = 6 * 60 * 60 * 1000;
+async function loadProfile(ticker) {
+  const gen = (State.base && State.base.meta.generated_at) || null;
+  const fresh = (c) => c && c.p && c.gen === gen && Date.now() - c.ts < PROFILE_TTL_MS;
+  if (fresh(State.detailCache[ticker])) return State.detailCache[ticker].p;
+  try {
+    const saved = JSON.parse(localStorage.getItem("ss-co-" + ticker));
+    if (fresh(saved)) { State.detailCache[ticker] = saved; return saved.p; }
+  } catch (e) {}
   const res = await fetch("/api/company/" + encodeURIComponent(ticker));
-  const p = await res.json();
-  State.detailCache[ticker] = p;
-  try { localStorage.setItem("ss-co-" + ticker, JSON.stringify(p)); } catch (e) {}
+  let p = null;
+  try { p = await res.json(); } catch (e) {}
+  if (!res.ok || !p || !p.market) throw new Error((p && p.error) || "the server had a problem. Try again in a moment.");
+  // Pages with missing pieces are shown but not kept, so the next open retries.
+  if (!p.partial) {
+    const entry = { ts: Date.now(), gen, p };
+    State.detailCache[ticker] = entry;
+    safeSave("ss-co-" + ticker, JSON.stringify(entry));
+    trimProfiles();
+  }
   return p;
 }
 
@@ -1375,6 +1445,10 @@ function computePeers(sector, ticker) {
 }
 
 async function openDetail(ticker) {
+  // Use the screen's spelling (BRK-B -> BRK.B) so stars and baskets line up.
+  const known = (t) => State.base && State.base.rows.some((r) => r.ticker === t);
+  if (!known(ticker) && known(ticker.replace("-", "."))) ticker = ticker.replace("-", ".");
+  if (State.active !== "detail") State.listTab = State.active;
   State.detailTicker = ticker;
   $("detailTabName").textContent = ticker;
   $("detailTab").classList.remove("hidden");
@@ -1382,26 +1456,32 @@ async function openDetail(ticker) {
   $("detailBody").innerHTML = `<p class="loading">Loading ${esc(ticker)} — data, trends, analysts &amp; news…</p>`;
   try {
     const p = await loadProfile(ticker);
+    if (State.detailTicker !== ticker) return;   // another stock was opened meanwhile
     // Use the screen's GICS sector (yfinance's own sector label differs).
     const baseRow = State.base && State.base.rows.find((r) => r.ticker === ticker);
     p._peers = computePeers(baseRow ? baseRow.sector : p.identity.sector, ticker);
     const on = isWatched(ticker);
     $("detailBody").innerHTML =
-      `<a class="back" id="detailBack">← Back to list</a>` +
+      `<button class="back linkbtn" id="detailBack">← Back to list</button>` +
       `<button id="detailStar" class="watchbtn ${on ? "on" : ""}">${on ? "★ Watching" : "☆ Add to watchlist"}</button>` +
       `<button id="detailBasket" class="watchbtn"></button>` +
       `<a class="ext pblink" href="/company/${encodeURIComponent(ticker)}" target="_blank" rel="noopener">Open standalone ↗</a>` +
       buildProfileHTML(p);
     const back = $("detailBack");
-    if (back) back.onclick = () => switchTab("stocks");
+    if (back) back.onclick = backToList;
     const star = $("detailStar");
     if (star) star.onclick = () => toggleWatch(ticker);
     paintDetailBasket(ticker);
     $("detailBasket").onclick = () => { toggleBasket(ticker); paintDetailBasket(ticker); };
   } catch (e) {
-    $("detailBody").innerHTML = `<p class="na">Failed to load ${esc(ticker)}: ${esc(e)}</p>`;
+    if (State.detailTicker !== ticker) return;
+    $("detailBody").innerHTML = `<button class="back linkbtn" id="detailBack">← Back to list</button>` +
+      `<p class="na">Couldn't load ${esc(ticker)}: ${esc(e.message)}</p>`;
+    $("detailBack").onclick = backToList;
   }
 }
+// The list you came from: stocks, watchlist, sectors or weights.
+function backToList() { switchTab(State.listTab || "stocks"); }
 
 // ---------------- Command palette (Cmd/Ctrl-K, /) ----------------
 // Fast jump to any ticker's pitchbook, plus a few nav actions. Named `Cmd*`
@@ -1495,6 +1575,7 @@ function runPalette() {
 }
 
 function openPalette() {
+  Cmd.from = document.activeElement;
   Cmd.open = true;
   Cmd.sel = 0;
   $("cmdk").classList.remove("hidden");
@@ -1508,6 +1589,7 @@ function openPalette() {
 function closePalette() {
   Cmd.open = false;
   $("cmdk").classList.add("hidden");
+  if (Cmd.from && Cmd.from.isConnected) Cmd.from.focus({ preventScroll: true });
 }
 
 function onPaletteInput() {
@@ -1521,7 +1603,8 @@ function onPaletteKey(e) {
   if (e.key === "ArrowDown") { e.preventDefault(); Cmd.sel = n ? (Cmd.sel + 1) % n : 0; highlightPalette(); }
   else if (e.key === "ArrowUp") { e.preventDefault(); Cmd.sel = n ? (Cmd.sel - 1 + n) % n : 0; highlightPalette(); }
   else if (e.key === "Enter") { e.preventDefault(); runPalette(); }
-  else if (e.key === "Escape") { e.preventDefault(); closePalette(); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePalette(); }
+  else if (e.key === "Tab") e.preventDefault();   // arrows move the list; stay in the dialog
 }
 
 // ---------------- Keyboard row cursor (stocks / watchlist tables) ----------------
@@ -1551,8 +1634,10 @@ function switchTab(name) {
   ["stocks", "watchlist", "sectors", "weights", "detail"].forEach((v) => {
     $("view-" + v).classList.toggle("hidden", v !== name);
   });
-  document.querySelectorAll(".tab").forEach((t) =>
-    t.classList.toggle("active", t.dataset.tab === name));
+  document.querySelectorAll(".tab").forEach((t) => {
+    t.classList.toggle("active", t.dataset.tab === name);
+    if (t.dataset.tab === name) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current");
+  });
   if (name === "sectors") renderSectors();
   if (name === "watchlist") renderWatchlist();
   if (name === "weights") renderWeights();
@@ -1563,7 +1648,7 @@ function switchTab(name) {
 // Mirror the active view into location.hash so a stock or tab survives a
 // refresh and is bookmarkable, and browser back/forward navigate the app.
 //   #/stocks  #/watchlist  #/sectors  #/company/<TICKER>
-let programmaticHash = false;   // our own hash writes shouldn't re-trigger routing
+let routing = false;   // true while acting on a URL: tidy it in place, don't add history
 function currentHash() {
   if (State.active === "detail" && State.detailTicker)
     return "#/company/" + encodeURIComponent(State.detailTicker);
@@ -1571,9 +1656,15 @@ function currentHash() {
 }
 function syncHash() {
   const h = currentHash();
-  if (location.hash !== h) { programmaticHash = true; location.hash = h; }
+  if (location.hash === h) return;
+  if (routing) history.replaceState(null, "", h);
+  else location.hash = h;
 }
 function applyHash() {
+  routing = true;
+  try { routeHash(); } finally { routing = false; }
+}
+function routeHash() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   if (parts[0] === "company" && parts[1]) {
     let t = "";
@@ -1619,11 +1710,11 @@ function redrawAll() {
 // deploys. `published` is the generated_at we're already showing — new data is
 // simply a generated_at that differs from it.
 async function pullFresh(published) {
-  const showing = `Showing data pulled ${esc(published || "?")}`;
+  const asOf = () => State.base.meta.as_of ? `prices as of ${esc(State.base.meta.as_of)}` : `data pulled ${esc(published || "?")}`;
+  const showing = `Showing ${asOf()}`;
   if (!State.base.meta.can_trigger_refresh) {
-    $("status-line").innerHTML =
-      `${showing} — the newest published. On-demand pulls are off ` +
-      `(no GitHub token on the server); the next scheduled run will bring more.`;
+    setNotice(`${showing}, the newest published. On-demand pulls are off ` +
+      `(no GitHub token on the server); the next scheduled run will bring more.`, 15000);
     return;
   }
 
@@ -1633,10 +1724,10 @@ async function pullFresh(published) {
   } catch (e) {
     info = { queued: false, message: "Couldn't reach the server." };
   }
+  if (info.recent) { setNotice(`${esc(info.message)} ${showing}.`, 15000); return; }
   if (!info.queued) {
-    $("status-line").innerHTML =
-      `<span class="ret-down">Couldn't start a fresh pull.</span> ` +
-      `${esc(info.message || "")} ${showing}.`;
+    setNotice(`<span class="ret-down">Couldn't start a fresh pull.</span> ` +
+      `${esc(info.message || "")} ${showing}.`, 15000);
     return;
   }
 
@@ -1644,21 +1735,18 @@ async function pullFresh(published) {
   const deadline = started + REFRESH_WAIT_MS;
   while (Date.now() < deadline) {
     const mins = Math.round((Date.now() - started) / 60000);
-    $("status-line").innerHTML =
-      `Pulling fresh prices on GitHub (~2-3 min${mins ? `, ${mins}m elapsed` : ""})… ` +
-      `${showing} until it lands.`;
+    setNotice(`Pulling fresh prices on GitHub (~2-3 min${mins ? `, ${mins}m elapsed` : ""})… ` +
+      `${showing} until it lands.`);
     await sleep(REFRESH_POLL_MS);
     let now = null;
     try { now = await fetchBase(true); } catch (e) { continue; }
     if (now && now !== published) {
       redrawAll();
-      $("status-line").innerHTML =
-        `<span class="ret-up">Fresh data in</span> — pulled ${esc(now)}.`;
+      setNotice(`<span class="ret-up">Fresh data in</span>: ${asOf()}.`, 15000);
       return;
     }
   }
-  $("status-line").innerHTML =
-    `The pull is still running. ${showing} — hit Refresh again shortly to pick it up.`;
+  setNotice(`The pull is still running. ${showing}. Hit Refresh again shortly to pick it up.`, 30000);
 }
 
 // The Action publishes a fresh screen twice a day, but a browser holding a cached
@@ -1687,20 +1775,6 @@ async function boot() {
   updateBasketCount();
   syncControlsFromState();
 
-  const cached = loadBase();
-  if (cached && cached.rows) {
-    State.base = cached;
-    WINDOWS = cached.meta.windows || WINDOWS;
-    setMeta();
-    renderStocks();
-    freshenIfStale();   // deliberately not awaited: paint now, adopt newer data when it lands
-  } else {
-    $("status-line").textContent = "Fetching the S&P 500 (first run pulls ~500 names)…";
-    await fetchBase(false);
-    setMeta();
-    renderStocks();
-  }
-
   // The wordmark is home: back to Individual stocks (and to the top of it).
   // The href alone would be a no-op when we're already on #/stocks, hence the handler.
   const brand = document.querySelector(".brand");
@@ -1717,15 +1791,18 @@ async function boot() {
     if (e.target.closest("#colpop") || e.target.closest(".colhead")) return;
     closeColPop();
   });
-  window.addEventListener("scroll", () => {
+  window.addEventListener("scroll", (e) => {
+    if (e.target.closest && e.target.closest("#colpop")) return;   // its own sector list
     if (!$("colpop").classList.contains("hidden")) closeColPop();
   }, true);
-  let wtResizeT, wtLastW = window.innerWidth;
+  let wtResizeT, lastW = window.innerWidth;
   window.addEventListener("resize", () => {
+    // Height alone changes when a phone keyboard opens; that must not close the popover.
+    if (window.innerWidth === lastW) return;
+    lastW = window.innerWidth;
     if (!$("colpop").classList.contains("hidden")) closeColPop();
     // Weights charts are drawn at pixel width; redraw when the width changes.
-    if (State.active === "weights" && window.innerWidth !== wtLastW) {
-      wtLastW = window.innerWidth;
+    if (State.active === "weights") {
       clearTimeout(wtResizeT);
       wtResizeT = setTimeout(renderWeights, 150);
     }
@@ -1757,14 +1834,27 @@ async function boot() {
   // anything else waits, and leaving the box snaps it back to the current range.
   const spyDateOk = (el) => el.value && el.value >= el.min && el.value <= el.max;
   ["spyFrom", "spyTo"].forEach((id) => {
-    $(id).addEventListener("change", () => {
+    // Typed: wait for Enter or leaving the box, since each segment is a "change".
+    // Picked from the calendar: apply at once.
+    let typed = false, dirty = false;
+    const apply = () => {
+      dirty = false;
       if (!spyDateOk($("spyFrom")) || !spyDateOk($("spyTo"))) return;
       let [a, b] = [$("spyFrom").value, $("spyTo").value];
-      if (a > b) [a, b] = [b, a];
-      State.spyRange = { from: a, to: b }; saveFilters(); renderSpyWhatIf();
+      // Crossed over: keep the date just entered and open the other end.
+      if (a > b) { if (id === "spyFrom") b = $("spyTo").max; else a = $("spyFrom").min; }
+      State.spyRange = { from: a, to: b, at: Date.now() }; saveFilters(); renderSpyWhatIf();
+    };
+    $(id).addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { if (dirty) apply(); } else if (e.key !== "Tab") typed = true;
     });
-    $(id).addEventListener("focus", () => SPY_EDITING.add(id));
-    $(id).addEventListener("blur", () => { SPY_EDITING.delete(id); setTimeout(renderSpyWhatIf, 0); });
+    $(id).addEventListener("change", () => { dirty = true; if (!typed) apply(); });
+    $(id).addEventListener("focus", () => { SPY_EDITING.add(id); typed = false; dirty = false; });
+    $(id).addEventListener("blur", () => {
+      SPY_EDITING.delete(id);
+      if (dirty) apply();
+      setTimeout(renderSpyWhatIf, 0);
+    });
   });
   $("spyAlone").addEventListener("change", () => {
     State.spyAlone = $("spyAlone").checked; saveFilters(); renderSpyWhatIf();
@@ -1792,7 +1882,7 @@ async function boot() {
     e.stopPropagation();
     $("detailTab").classList.add("hidden");
     State.detailTicker = null;
-    switchTab("stocks");
+    if (State.active === "detail") backToList();
   };
   $("detailTab").onclick = () => { if (State.detailTicker) switchTab("detail"); };
 
@@ -1812,15 +1902,16 @@ async function boot() {
     }
     if (e.key === "Escape" && Cmd.open) { closePalette(); return; }
     if (Cmd.open) return;                       // palette input handles its own keys
-    if (e.key === "Escape" && !$("colpop").classList.contains("hidden")) { closeColPop(); return; }
+    if (e.key === "Escape" && !$("colpop").classList.contains("hidden")) { closeColPop(true); return; }
     const typing = isTyping(document.activeElement);
     if (e.key === "/" && !typing) { e.preventDefault(); openPalette(); return; }
-    if (e.key === "Escape" && !typing && State.active === "detail") { switchTab("stocks"); return; }
+    if (e.key === "Escape" && !typing && State.active === "detail") { backToList(); return; }
     // Arrow / Enter / w row cursor on the stocks + watchlist tables.
     if (!typing && (State.active === "stocks" || State.active === "watchlist")) {
       if (e.key === "ArrowDown") { e.preventDefault(); moveCursor(1); }
       else if (e.key === "ArrowUp") { e.preventDefault(); moveCursor(-1); }
       else if (e.key === "Enter") {
+        if (e.target.closest && e.target.closest("button, a")) return;   // that control's own Enter
         const r = cursorRows()[State.cursor];
         if (r) openDetail(r.dataset.tk);
       } else if (e.key === "w" || e.key === "W") {
@@ -1834,7 +1925,7 @@ async function boot() {
   $("theme").addEventListener("change", () => {
     const name = $("theme").value;
     document.documentElement.dataset.theme = name;
-    localStorage.setItem("ss-theme", name);
+    safeSave("ss-theme", name);
     // Re-render so SVG chart colors pick up the new palette.
     if (State.active === "sectors") renderSectors();
     else if (State.active === "weights") renderWeights();
@@ -1856,7 +1947,7 @@ async function boot() {
   $("refresh").addEventListener("click", async () => {
     $("refresh").disabled = true;
     $("refresh").textContent = "↻ Refreshing…";
-    $("status-line").textContent = "Fetching the latest data…";
+    setNotice("Fetching the latest data…");
     clearDetailCache();
     try {
       const before = State.base && State.base.meta && State.base.meta.generated_at;
@@ -1864,18 +1955,16 @@ async function boot() {
       redrawAll();
 
       if (State.base.meta.live_screen) {
-        $("status-line").textContent = "";
+        setNotice("");
         return;
       }
       if (published !== before) {
-        $("status-line").innerHTML =
-          `Updated to the latest published data (pulled ${esc(published)}).`;
+        setNotice("Updated to the latest published data.");
       }
       await pullFresh(published);
     } catch (e) {
-      $("status-line").innerHTML =
-        `<span class="ret-down">Refresh failed.</span> ` +
-        `Showing the last data — try again in a moment.`;
+      setNotice(`<span class="ret-down">Refresh failed.</span> ` +
+        (State.base ? "Showing the last data. " : "") + "Try again in a moment.", 15000);
     } finally {
       $("refresh").disabled = false;
       $("refresh").textContent = "↻ Refresh data";
@@ -1885,10 +1974,36 @@ async function boot() {
   // Deep-link routing: react to back/forward + bookmarks, and honor the
   // initial hash so a refresh lands where you were.
   window.addEventListener("hashchange", () => {
-    if (programmaticHash) { programmaticHash = false; return; }
-    applyHash();
+    if (location.hash !== currentHash()) applyHash();   // equal = our own write
   });
+
+  // Data last: every control above already works, whatever the server does.
+  const cached = loadBase();
+  if (cached) {
+    State.base = cached;
+    WINDOWS = cached.meta.windows || WINDOWS;
+    setMeta();
+    renderStocks();
+    freshenIfStale();   // deliberately not awaited: paint now, adopt newer data when it lands
+  } else {
+    await firstLoad();
+  }
   if (location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).length) applyHash();
+}
+
+// Nothing saved yet, so there's nothing to show until this works. If it doesn't,
+// say so and offer a way out instead of sitting on "Fetching…" forever.
+async function firstLoad() {
+  setNotice("Fetching the S&P 500…");
+  try {
+    await fetchBase(false);
+    setNotice("");
+    redrawAll();
+  } catch (e) {
+    setNotice(`<span class="ret-down">Couldn't load the stocks.</span> ${esc(e.message)}. ` +
+      `<button class="linkbtn" id="retryLoad">Try again</button>`);
+    $("retryLoad").onclick = firstLoad;
+  }
 }
 
 boot();

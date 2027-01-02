@@ -1,6 +1,7 @@
 """Tiny JSON file cache with TTL, stored under data/."""
 import json
 import os
+import tempfile
 import time
 
 import config
@@ -39,11 +40,21 @@ def get(key: str, ttl: int, version=None):
 def set(key: str, payload, version=None) -> None:
     if version is not None:
         payload = {"_schema": version, "_payload": payload}
-    path = _path(key)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh)
-    os.replace(tmp, path)
+    # Each writer gets its own temp file: two requests filling the same key at once
+    # used to share one, and the loser's rename blew up as a 500. Losing a cache
+    # write is harmless (the caller already has the data), so it never raises.
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".w-", suffix=".tmp", dir=config.DATA_DIR)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh)
+        os.replace(tmp, _path(key))
+    except OSError:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 def age_seconds(key: str):

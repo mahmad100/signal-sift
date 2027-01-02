@@ -66,5 +66,7 @@ def expectations(ticker: str):
     except Exception as exc:  # noqa: BLE001 - surface any yfinance hiccup
         result["error"] = str(exc)
 
-    cache.set(key, result)
+    # No quote at all means Yahoo didn't answer; don't remember that for a day.
+    if result["error"] is None and result["targets"].get("current") is not None:
+        cache.set(key, result)
     return result

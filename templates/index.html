@@ -121,15 +121,16 @@
     <button class="tab" data-tab="sectors">Sectors</button>
     <button class="tab" data-tab="weights" data-tabbtn="weights">Weights <span class="tabcount" id="wtCount">0</span></button>
     <button class="tab hidden" data-tab="detail" id="detailTab">
-      <span id="detailTabName">Detail</span> <span class="tabx" id="detailClose">✕</span>
+      <span id="detailTabName">Detail</span> <span class="tabx" id="detailClose" title="Close">✕</span>
     </button>
   </nav>
+  <div id="notice" class="notice hidden" role="status"></div>
 
   <main>
     <!-- ============ STOCKS ============ -->
     <section id="view-stocks" class="view">
       <div class="hint tablehint">Click any column header to <b>sort</b> or <b>filter</b> it — like a spreadsheet. Every % is a trailing return ending today: <b>1Y</b> means "bought a year ago, held to now".</div>
-      <div id="status-line" class="status"></div>
+      <div id="status-line" class="status" role="status"></div>
       <div class="tablewrap">
         <table id="grid"><thead><tr id="headRow"></tr></thead><tbody id="rows"></tbody></table>
       </div>

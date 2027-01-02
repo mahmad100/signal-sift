@@ -72,8 +72,9 @@ async function boot() {
   try {
     const res = await fetch("/api/company/" + encodeURIComponent(ticker));
     p = await res.json();
+    if (!res.ok) throw new Error(p.error || "the server had a problem");
   } catch (e) {
-    document.getElementById("pbBody").innerHTML = `<p class="na">Failed to load ${esc(ticker)}: ${esc(e)}</p>`;
+    document.getElementById("pbBody").innerHTML = `<p class="na">Couldn't load ${esc(ticker)}: ${esc(e.message)}</p>`;
     return;
   }
   document.getElementById("pbBody").innerHTML = buildProfileHTML(p);
@@ -212,7 +213,7 @@ function newsCard(news) {
     <span class="sent-neg">${ty.negative || 0} negative</span>
     <span class="na">· ${news.count || 0} recent headlines</span></div>`;
   if (!items.length)
-    return `<div class="card"><h3>In the news</h3><div class="na">No recent headlines found.</div></div>`;
+    return `<div class="card"><h3>In the news</h3><div class="na">${esc(news.error || "No recent headlines found.")}</div></div>`;
   const rows = items.map((n) =>
     `<div class="newsrow">
        <span class="sentdot ${dot[n.sentiment]}" title="${n.sentiment}">${label[n.sentiment]}</span>
@@ -234,7 +235,8 @@ function kvRows(rows, colorize = false) {
 function lineChart(hist) {
   const s = (hist && hist.series) || [], b = (hist && hist.benchmark) || [];
   if (s.length < 2) return `<div class="na">No price history.</div>`;
-  const W = 840, H = 300, padL = 34, padR = 46, padT = 16, padB = 26;
+  const phone = window.innerWidth <= 600;
+  const W = phone ? 380 : 840, H = phone ? 220 : 300, padL = phone ? 8 : 34, padR = 46, padT = 16, padB = 26;
   const all = s.map((d) => d.n).concat(b.map((d) => d.n));
   let lo = Math.min(...all), hi = Math.max(...all);
   const padY = (hi - lo) * 0.08 || 1; lo = Math.max(0, lo - padY); hi += padY;
@@ -261,7 +263,9 @@ function lineChart(hist) {
 
 // Approx. calendar days for a "1D" / "3M" / "2Y" window token — used only to put
 // the windows in chronological order (the API dict isn't ordered).
+const WIN_DAYS = { "3M": 91, "6M": 182, "9M": 273 };   // as in the backend's WINDOWS
 function winDays(w) {
+  if (WIN_DAYS[w]) return WIN_DAYS[w];
   const m = String(w).match(/^(\d+)\s*([DWMY])$/i);
   if (!m) return 0;
   return +m[1] * { D: 1, W: 7, M: 30, Y: 365 }[m[2].toUpperCase()];

@@ -8,7 +8,11 @@ import config
 from . import analysts, cache, edgar, fundamentals, news, prices
 
 # Bump when the profile payload shape changes (e.g. long windows in returns).
-_SCHEMA = 6
+_SCHEMA = 7
+
+# A profile with pieces missing because a source failed is kept only this long, so
+# a bad minute at Yahoo or SEC can't blank a page for the rest of the day.
+_PARTIAL_TTL = 60 * 5
 
 
 def _g(info, *keys):
@@ -52,7 +56,8 @@ def _history_from(stock_s, bench_s, downsample=4):
 def _five_year_series(ysym):
     """Cached 5-year daily close Series (or empty Series)."""
     key = f"hist5y_{ysym}"
-    cached = cache.get(key, config.LONG_HISTORY_TTL)
+    # As fresh as the screen, so the table and the detail page can't disagree.
+    cached = cache.get(key, config.SCREEN_TTL)
     if cached is not None:
         return pd.Series({pd.Timestamp(k): v for k, v in cached.items()}).sort_index()
     df = prices.download_closes([ysym], lookback_days=1825)
@@ -81,7 +86,8 @@ def _pe_history(series, fund):
 
 def profile(ticker: str) -> dict:
     key = f"company_{ticker.upper()}"
-    cached = cache.get(key, config.DETAIL_TTL, version=_SCHEMA)
+    cached = (cache.get(key, config.SCREEN_TTL, version=_SCHEMA)
+              or cache.get(key + "_partial", _PARTIAL_TTL, version=_SCHEMA))
     if cached is not None:
         return cached
 
@@ -161,9 +167,27 @@ def profile(ticker: str) -> dict:
         "news": news.recent(ticker),
     }
     result["analyst_count"] = result["analysts"].get("rating", {}).get("num_analysts")
+    result = _finite(result)
     result["why"] = _narrative(result)
-    cache.set(key, result, version=_SCHEMA)
+    result["partial"] = bool(
+        price is None or five_year.empty or spy_five.empty or fund.get("error")
+        or result["news"].get("error") or result["filings"].get("error"))
+    cache.set(key + "_partial" if result["partial"] else key, result, version=_SCHEMA)
     return result
+
+
+def _finite(v):
+    """NaN and infinities -> None, all the way down. Yahoo sends both (sometimes as
+    the string "Infinity"), and a browser can't parse them as JSON."""
+    if isinstance(v, dict):
+        return {k: _finite(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_finite(x) for x in v]
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, str) and v in ("Infinity", "-Infinity", "NaN"):
+        return None
+    return v
 
 
 def _num(v):

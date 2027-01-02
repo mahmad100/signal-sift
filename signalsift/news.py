@@ -38,7 +38,9 @@ def recent(ticker: str, limit: int = 12):
     try:
         raw = yf.Ticker(ysym).news or []
     except Exception:
-        raw = []
+        # Not cached, and flagged, so a hiccup isn't remembered as "no news".
+        return {"count": 0, "tally": {"positive": 0, "negative": 0, "neutral": 0},
+                "items": [], "error": "News is unavailable right now."}
 
     for it in raw:
         c = it.get("content", it) if isinstance(it, dict) else {}

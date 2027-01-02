@@ -1,4 +1,6 @@
 """Flask app: dashboard + JSON API for Signal Sift."""
+import datetime as dt
+import math
 import os
 import re
 
@@ -109,8 +111,22 @@ def index():
 
 
 def _ceiling_arg():
-    c = request.args.get("ceiling")
-    return float(c) if c not in (None, "") else None
+    try:
+        c = float(request.args.get("ceiling", ""))
+    except ValueError:
+        return None
+    return c if math.isfinite(c) else None
+
+
+def _in_screen(raw):
+    """A cleaned ticker in the screen's own spelling, or a 404 the UI can show."""
+    t = _clean_ticker(raw)
+    known = screener.canonical(t)
+    if known is None:
+        resp = jsonify({"error": f"{t} isn't in the S&P 500 list this site covers."})
+        resp.status_code = 404
+        abort(resp)
+    return known
 
 
 @app.route("/api/screen")
@@ -122,6 +138,8 @@ def api_screen():
     ceiling = _ceiling_arg()
     status = request.args.get("status", "all")
     over = request.args.get("over", "1Y")
+    if over not in payload["windows"]:
+        over = "1Y"
     sort = request.args.get("sort") or None
     direction = request.args.get("direction", "desc")
 
@@ -179,6 +197,19 @@ def api_sectors():
     return jsonify(stats)
 
 
+_REFRESH_MIN_AGE = 30   # minutes
+
+
+def _data_age_minutes():
+    """Minutes since the published screen was built (its stamp is UTC), or None."""
+    try:
+        built = dt.datetime.fromisoformat(screener.run_screen()["generated_at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    age = (dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - built).total_seconds() / 60
+    return int(age) if age >= 0 else None
+
+
 @app.route("/api/refresh", methods=["POST"])
 def api_refresh():
     """Ask the precompute Action for an off-schedule pull (serverless Refresh).
@@ -188,13 +219,23 @@ def api_refresh():
     if config.LIVE_SCREEN:
         return jsonify({"queued": False, "live": True,
                         "message": "Local server pulls live directly."})
+    # Anyone can call this, and every run commits and redeploys. So: nothing to do
+    # if the data is already new, and a second click joins the run in progress.
+    age = _data_age_minutes()
+    if age is not None and age < _REFRESH_MIN_AGE:
+        return jsonify({"queued": False, "live": False, "recent": True,
+                        "message": f"The data was refreshed {age} minutes ago, so this is the latest."})
+    if cache.get("refresh_queued", 60 * 10):
+        return jsonify({"queued": True, "live": False, "message": "A pull is already running."})
     ok, message = ghactions.dispatch()
+    if ok:
+        cache.set("refresh_queued", True)
     return jsonify({"queued": ok, "live": False, "message": message}), (200 if ok else 503)
 
 
 @app.route("/api/detail/<ticker>")
 def api_detail(ticker):
-    ticker = _clean_ticker(ticker)
+    ticker = _in_screen(ticker)
     filings = edgar.recent_filings(ticker)
     expect = analysts.expectations(ticker)
     return jsonify({
@@ -212,7 +253,7 @@ def company_page(ticker):
 
 @app.route("/api/company/<ticker>")
 def api_company(ticker):
-    return jsonify(company.profile(_clean_ticker(ticker)))
+    return jsonify(company.profile(_in_screen(ticker)))
 
 
 def _why_notes(expect):
