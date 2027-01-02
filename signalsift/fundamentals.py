@@ -10,7 +10,7 @@ import config
 from . import cache, prices
 
 # Bump when the shape of the returned dict changes → old caches auto-invalidate.
-_SCHEMA = 3
+_SCHEMA = 4
 
 
 def _row(df, *names):
@@ -46,6 +46,26 @@ def _yoy(vals):
     for i in range(1, len(vals)):
         out.append(_pct(vals[i], vals[i - 1]))
     return out
+
+
+def _over_average(flow, stock):
+    """Each year's flow over the average of its opening and closing balance."""
+    out = [None]
+    for i in range(1, len(flow)):
+        a, b = stock[i - 1], stock[i]
+        out.append(flow[i] / ((a + b) / 2) if None not in (flow[i], a, b) and a + b > 0 else None)
+    return out[:len(flow)]
+
+
+def is_lender(industry, fund) -> bool:
+    """Banks, plus card lenders (Capital One, Synchrony) that live off interest.
+    Card *networks* share the "Credit Services" label, so that one is checked
+    against how much of revenue is net interest."""
+    industry = industry or ""
+    if industry.startswith("Banks"):
+        return True
+    nii, rev = (fund.get("net_interest_income") or [None])[-1], (fund.get("revenue") or [None])[-1]
+    return industry == "Credit Services" and bool(nii and rev and nii / rev >= 0.4)
 
 
 def get(ticker: str) -> dict:
@@ -87,6 +107,14 @@ def get(ticker: str) -> dict:
         debt = _series(_row(bs, "Total Debt"), cols)
         equity = _series(_row(bs, "Stockholders Equity", "Common Stock Equity"), cols)
 
+        # What a bank is judged on (see is_lender). Blank for most other companies.
+        nii = _series(_row(inc, "Net Interest Income"), cols)
+        pretax = _series(_row(inc, "Pretax Income"), cols)
+        common = _series(_row(inc, "Net Income Common Stockholders", "Net Income"), cols)
+        assets = _series(_row(bs, "Total Assets"), cols)
+        loans = _series(_row(bs, "Net Loan"), cols)
+        tangible = _series(_row(bs, "Tangible Book Value"), cols)
+
         # yfinance often pads an empty oldest column; keep only years with revenue.
         keep = [i for i, v in enumerate(revenue) if v is not None]
         f = lambda lst: [lst[i] for i in keep]
@@ -96,6 +124,8 @@ def get(ticker: str) -> dict:
             f(revenue), f(gross), f(op_income), f(net_income), f(ebitda), f(eps), f(rnd))
         fcf, op_cash, capex, dividends = f(fcf), f(op_cash), f(capex), f(dividends)
         debt, equity = f(debt), f(equity)
+        nii, pretax, common, assets, loans, tangible = (
+            f(nii), f(pretax), f(common), f(assets), f(loans), f(tangible))
 
         # Quarterly revenue / earnings for a recent trend (last 8, oldest→newest).
         q = {"labels": [], "revenue": [], "net_income": []}
@@ -133,6 +163,16 @@ def get(ticker: str) -> dict:
             "eps_yoy": _yoy(eps),
             "net_income_yoy": _yoy(net_income),
             "quarterly": q,
+            "net_interest_income": nii,
+            "pretax_income": pretax,
+            "total_assets": assets,
+            "net_loans": loans,
+            "tangible_book": tangible,
+            "pretax_margin": _margins(pretax, revenue),
+            "roa": _over_average(net_income, assets),
+            "rotce": _over_average(common, tangible),
+            "equity_to_assets": _margins(equity, assets),
+            "loans_yoy": _yoy(loans),
         })
     except Exception as exc:  # noqa: BLE001
         result["error"] = str(exc)

@@ -83,7 +83,8 @@ bottom matter, and why this is a tool for finding the question, not the answer.
   past weights hold today's share counts and constituents fixed.
 - **Jump anywhere**: Ctrl-K / `/` command palette to any ticker, keyboard row
   navigation, and deep links (`#/company/NVDA`, `#/weights`) that survive refresh.
-- **Animated intro** when you arrive: a ~1.5s full-screen splash — the ◑ mark spins
+- **Animated intro** on a first visit, while the data loads (it leaves the moment the page
+  is ready, and is skipped when the browser already has data): a short full-screen splash — the ◑ mark spins
   in and fills to half like a loader, then "Signal Sift" types out — which clears
   itself and reveals the dashboard. No button to press. It greets a *fresh arrival*
   in a tab (a link, a search result, a new tab) and stays out of the way after that:
@@ -94,6 +95,10 @@ bottom matter, and why this is a tool for finding the question, not the answer.
 - **Explains where to look**: click any row for the full pitchbook — recent **SEC
   EDGAR** filings (10-K, 10-Q, 8-K, proxies, insider Form 4s), **analyst** price
   targets, consensus rating, and upside-to-target.
+- **Bank measures for banks** — net interest income, loans, returns on assets and tangible
+  equity, and price to tangible book replace gross margin, EBITDA and free cash flow.
+- **Charts you can read any way** — hover, tap or use the arrow keys for values; every chart
+  describes itself to a screen reader.
 - **Pitchbook profile** — click any stock for a full visual detail view:
   - A **5-year** price-vs-SPY trend chart, and trailing returns across all
     eleven windows (**1D → 5Y**, in order) vs. the index.
@@ -310,6 +315,8 @@ hand with `python scripts/uptime.py [url]`.
 .\.venv\Scripts\python.exe -m unittest discover -s tests   # returns, data guards, routes
 node --test tests/frontend.test.js tests/today.test.js     # profile rendering + escaping, front page rules
 ```
+
+The `Tests` Action runs both on every push and pull request.
 
 ## Caveats
 

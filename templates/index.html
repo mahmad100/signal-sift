@@ -36,6 +36,8 @@
         seen = !!sessionStorage.getItem("ss-intro-seen");
         sessionStorage.setItem("ss-intro-seen", "1");
       } catch (e) {}
+      // It fills the wait for a first visitor's data. Someone with saved data has no wait.
+      try { seen = seen || !!localStorage.getItem("ss-base"); } catch (e) {}
       if (seen) { overlay.style.display = "none"; return; }
 
       var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -82,6 +84,8 @@
         setTimeout(function () { mark.classList.add("load"); }, 220);  // ring spins + fills to half
         timer = setTimeout(type, 780);                                 // then the name types
       }
+
+      window.ssIntroDone = dismiss;   // app.js calls this the moment the page is ready
 
       // No visible control, but a click or key still skips ahead for the impatient.
       overlay.addEventListener("click", function () { finished ? dismiss() : finishAnim(); });

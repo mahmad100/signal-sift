@@ -33,6 +33,74 @@ function barBox(cx, slot, frac) {
   return { x: cx - w / 2, w };
 }
 
+// ---------- Chart values for touch, keyboard and screen readers ----------
+// A chart passes `tips` = { n: [series names], c: [colours], p: [[x, label, value, …], …] }
+// with x in viewBox units. It becomes the tooltip's data and, unless a shorter
+// `summary` is given, the description a screen reader announces.
+function chartAttrs(title, tips, summary) {
+  const rows = tips.p.map(([, label, ...v]) =>
+    `${label}: ` + v.map((t, i) => (t == null ? null : tips.n.length > 1 ? `${tips.n[i]} ${t}` : t)).filter(Boolean).join(", "));
+  return `role="img" tabindex="0" aria-label="${esc(`${title}. ${summary || rows.join("; ")}.`)}" data-tips="${esc(JSON.stringify(tips))}"`;
+}
+const ChartTip = { svg: null, i: -1 };
+function hideChartTip() {
+  const el = document.getElementById("chartTip");
+  if (el) el.classList.add("hidden");
+  if (ChartTip.svg) { const g = ChartTip.svg.querySelector(".tipline"); if (g) g.remove(); }
+  ChartTip.svg = null; ChartTip.i = -1;
+}
+function showChartTip(svg, i) {
+  if (ChartTip.svg === svg && ChartTip.i === i) return;
+  hideChartTip();
+  const tips = JSON.parse(svg.dataset.tips), [x, label, ...vals] = tips.p[i];
+  let el = document.getElementById("chartTip");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "chartTip"; el.className = "wttip"; el.setAttribute("aria-hidden", "true");
+    document.body.appendChild(el);
+  }
+  el.innerHTML = `<div class="wttip-d">${esc(label)}</div>` + vals.map((v, k) => (v == null ? "" :
+    `<div class="wttip-r"><i style="background:${esc(tips.c[k])}"></i><span>${esc(tips.n[k])}</span><b>${esc(v)}</b></div>`)).join("");
+  el.classList.remove("hidden");
+  const vb = svg.viewBox.baseVal, box = svg.getBoundingClientRect();
+  const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+  line.setAttribute("class", "tipline");
+  for (const [k, v] of [["x1", x], ["x2", x], ["y1", 6], ["y2", vb.height - 24], ["stroke", C.muted], ["stroke-dasharray", "3 3"], ["opacity", ".7"]]) line.setAttribute(k, v);
+  svg.appendChild(line);
+  const px = box.left + (x / vb.width) * box.width, w = el.offsetWidth, vw = document.documentElement.clientWidth;
+  const left = px + 12 + w > vw - 4 ? px - 12 - w : px + 12;
+  el.style.left = Math.max(4, Math.min(left, vw - w - 4)) + "px";
+  el.style.top = Math.max(4, box.top + 4) + "px";
+  ChartTip.svg = svg; ChartTip.i = i;
+}
+function nearestTip(svg, clientX) {
+  const p = JSON.parse(svg.dataset.tips).p, box = svg.getBoundingClientRect();
+  const x = ((clientX - box.left) / box.width) * svg.viewBox.baseVal.width;
+  return p.reduce((best, q, i) => (Math.abs(q[0] - x) < Math.abs(p[best][0] - x) ? i : best), 0);
+}
+if (document.addEventListener) {
+  const chartAt = (e) => e.target && e.target.closest && e.target.closest("svg[data-tips]");
+  const point = (e) => { const svg = chartAt(e); if (svg) showChartTip(svg, nearestTip(svg, e.clientX)); else if (ChartTip.svg) hideChartTip(); };
+  document.addEventListener("pointermove", point);
+  document.addEventListener("pointerdown", point);        // a tap; stays until the next tap or scroll
+  document.addEventListener("pointerout", (e) => { if (e.pointerType === "mouse" && !e.relatedTarget) hideChartTip(); });
+  window.addEventListener("scroll", () => { if (ChartTip.svg) hideChartTip(); }, true);
+  window.addEventListener("hashchange", hideChartTip);
+  document.addEventListener("focusout", (e) => { if (ChartTip.svg && chartAt(e) === ChartTip.svg) hideChartTip(); });
+  document.addEventListener("keydown", (e) => {
+    const svg = chartAt(e);
+    if (!svg) return;
+    if (e.key === "Escape" && ChartTip.svg) { e.stopPropagation(); hideChartTip(); return; }
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const n = JSON.parse(svg.dataset.tips).p.length, on = ChartTip.svg === svg;
+    const jump = Math.max(1, Math.round(n / 40));           // long price charts move ~6 weeks a press
+    const i = e.key === "Home" ? 0 : e.key === "End" ? n - 1
+      : !on ? (e.key === "ArrowRight" ? 0 : n - 1) : ChartTip.i + (e.key === "ArrowRight" ? jump : -jump);
+    showChartTip(svg, Math.max(0, Math.min(n - 1, i)));
+  }, true);
+}
+
 function palette() {
   const cs = getComputedStyle(document.documentElement);
   const g = (n, fb) => (cs.getPropertyValue(n).trim() || fb);
@@ -124,7 +192,7 @@ function buildProfileHTML(p) {
   // ---- Charts row ----
   html += `<div class="grid2">
     <div class="card wide"><h3>Price vs. S&amp;P 500 — 5-year trend (indexed to 100)</h3>
-      ${lineChart(p.history)}
+      ${lineChart(p.history, p.ticker)}
       <div class="legend"><span><i class="line" style="background:${C.accent}"></i>${esc(p.ticker)}</span><span><i class="line" style="background:${C.muted}"></i>SPY</span></div>
     </div>
     <div class="card"><h3>Trailing returns vs. SPY</h3>${returnBars(p.returns, p.excess)}</div>
@@ -144,18 +212,21 @@ function buildProfileHTML(p) {
   }
 
   // ---- Valuation + profitability ----
+  // Lending is a bank's business, so its interest and debt aren't "costs on the side":
+  // gross margin, EV/EBITDA and free cash flow don't describe it. Show what does.
+  const bank = p.kind === "bank", times = (v, d) => (v == null ? "—" : num(v, d) + "x");
   html += `<div class="grid2">
     <div class="card"><h3>Valuation</h3>${kvRows([
-      ["Trailing P/E", num(val.trailing_pe, 1) + "x"],
-      ["Forward P/E", num(val.forward_pe, 1) + "x"],
+      ["Trailing P/E", times(val.trailing_pe, 1)],
+      ["Forward P/E", times(val.forward_pe, 1)],
       ["PEG", num(val.peg, 2)],
-      ["Price / book", num(val.price_to_book, 2) + "x"],
-      ["Price / sales", num(val.price_to_sales, 2) + "x"],
-      ["EV / EBITDA", num(val.ev_ebitda, 1) + "x"],
+      ["Price / book", times(val.price_to_book, 2)],
+      ...(bank ? [["Price / tangible book", times(val.price_to_tangible, 2)]]
+        : [["Price / sales", times(val.price_to_sales, 2)], ["EV / EBITDA", times(val.ev_ebitda, 1)]]),
     ])}</div>
     <div class="card"><h3>Profitability &amp; growth</h3>${kvRows([
-      ["Gross margin", fmtPct(pr.gross_margin)],
-      ["Operating margin", fmtPct(pr.operating_margin)],
+      ...(bank ? [["Return on assets", fmtPct(pr.roa, 2)]]
+        : [["Gross margin", fmtPct(pr.gross_margin)], ["Operating margin", fmtPct(pr.operating_margin)]]),
       ["Net margin", fmtPct(pr.profit_margin)],
       ["Return on equity", fmtPct(pr.roe)],
       ["Revenue growth", fmtPct(pr.revenue_growth)],
@@ -164,7 +235,7 @@ function buildProfileHTML(p) {
   </div>`;
 
   // ---- Fundamentals ----
-  html += fundamentalsSection(p.fundamentals, p.pe_history);
+  html += fundamentalsSection(p.fundamentals, p.pe_history, bank);
 
   // ---- Analysts ----
   const a = p.analysts || {}, t = a.targets || {}, rt = a.rating || {};
@@ -232,7 +303,7 @@ function kvRows(rows, colorize = false) {
 }
 
 // ---------- SVG charts ----------
-function lineChart(hist) {
+function lineChart(hist, ticker) {
   const s = (hist && hist.series) || [], b = (hist && hist.benchmark) || [];
   if (s.length < 2) return `<div class="na">No price history.</div>`;
   const phone = window.innerWidth <= 600;
@@ -248,7 +319,12 @@ function lineChart(hist) {
   const endS = s[s.length - 1].n, endB = b.length ? b[b.length - 1].n : null;
   const tick = (v) => `<line x1="${padL}" y1="${y(v).toFixed(1)}" x2="${W - padR}" y2="${y(v).toFixed(1)}" stroke="${C.line}"/>`
     + `<text x="${(W - padR + 6)}" y="${(y(v) + 3.5).toFixed(1)}" fill="${C.muted}" font-size="11">${v.toFixed(0)}</text>`;
-  return `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img">
+  const spyAt = Object.fromEntries(b.map((d) => [d.t, d.n])), name = ticker || "This stock";
+  const tips = { n: [name, "SPY"], c: [C.accent, C.muted], p: s.map((d, i) =>
+    [+x(i, s).toFixed(1), d.t, d.n.toFixed(0), spyAt[d.t] == null ? null : spyAt[d.t].toFixed(0)]) };
+  const attrs = chartAttrs(`${name} price against SPY, ${first} to ${last}, both starting at 100`, tips,
+    `${name} ends at ${endS.toFixed(0)}${endB != null ? ` and SPY at ${endB.toFixed(0)}` : ""}`);
+  return `<svg viewBox="0 0 ${W} ${H}" class="chart" ${attrs}>
     ${tick(hi)}${tick((hi + lo) / 2)}${tick(lo)}
     <line x1="${padL}" y1="${y(100).toFixed(1)}" x2="${W - padR}" y2="${y(100).toFixed(1)}" stroke="${C.muted}" opacity="0.5"/>
     <path d="${area}" fill="${C.accent}" opacity="0.10"/>
@@ -286,14 +362,16 @@ function returnBars(rets, excess) {
   const slot = (W - 2 * padX) / wins.length;
   const y = (v) => padTop + (1 - (v - b.lo) / (b.hi - b.lo)) * (H - padTop - padBot);
   const y0 = y(0);
-  // Direct-label only the extremes; every value is in the hover title.
+  // Direct-label only the extremes; every value is in the tooltip.
   let hiW = null, loW = null;
   wins.forEach((w) => {
     if (rets[w] == null) return;
     if (hiW == null || rets[w] > rets[hiW]) hiW = w;
     if (loW == null || rets[w] < rets[loW]) loW = w;
   });
-  let svg = `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img">`
+  const tips = { n: ["Return", "SPY"], c: [C.accent, C.muted], p: wins.map((w, i) =>
+    [+(padX + slot * i + slot / 2).toFixed(1), w, rets[w] == null ? "—" : fmtPct(rets[w]), bench[w] == null ? null : fmtPct(bench[w])]) };
+  let svg = `<svg viewBox="0 0 ${W} ${H}" class="chart" ${chartAttrs("Trailing returns against SPY", tips)}>`
     + `<line x1="${padX}" y1="${y0.toFixed(1)}" x2="${W - padX}" y2="${y0.toFixed(1)}" stroke="${C.line}"/>`;
   wins.forEach((w, i) => {
     const cx = padX + slot * i + slot / 2;
@@ -301,17 +379,17 @@ function returnBars(rets, excess) {
     if (r != null) {
       const col = r > 0.02 ? C.up : r < -0.02 ? C.down : C.flat;
       const { x, w: bw } = barBox(cx, slot, 0.62);
-      svg += `<path d="${barPath(x, bw, y(r), y0, 3)}" fill="${col}" class="mk"><title>${w}: ${fmtPct(r)}${bv != null ? ` · SPY ${fmtPct(bv)}` : ""}</title></path>`;
+      svg += `<path d="${barPath(x, bw, y(r), y0, 3)}" fill="${col}" class="mk"/>`;
       if (w === hiW || w === loW) {
         const lblY = r >= 0 ? Math.min(y(r), y0) - 6 : Math.max(y(r), y0) + 13;
         svg += `<text x="${cx.toFixed(1)}" y="${lblY.toFixed(1)}" fill="${C.text}" font-size="10" font-weight="600" text-anchor="middle">${fmtPct(r, 0)}</text>`;
       }
     }
     if (bv != null)
-      svg += `<line x1="${(cx - slot * 0.26).toFixed(1)}" y1="${y(bv).toFixed(1)}" x2="${(cx + slot * 0.26).toFixed(1)}" y2="${y(bv).toFixed(1)}" stroke="${C.muted}" stroke-width="2" stroke-linecap="round"><title>SPY ${w}: ${fmtPct(bv)}</title></line>`;
+      svg += `<line x1="${(cx - slot * 0.26).toFixed(1)}" y1="${y(bv).toFixed(1)}" x2="${(cx + slot * 0.26).toFixed(1)}" y2="${y(bv).toFixed(1)}" stroke="${C.muted}" stroke-width="2" stroke-linecap="round"/>`;
     svg += `<text x="${cx.toFixed(1)}" y="${H - 9}" fill="${C.muted}" font-size="11" text-anchor="middle">${w}</text>`;
   });
-  svg += `</svg><div class="legend"><span><i style="background:${C.up}"></i>gain</span><span><i style="background:${C.down}"></i>loss</span><span><i class="line" style="background:${C.muted}"></i>SPY</span><span class="legend-note">hover a bar for its value</span></div>`;
+  svg += `</svg><div class="legend"><span><i style="background:${C.up}"></i>gain</span><span><i style="background:${C.down}"></i>loss</span><span><i class="line" style="background:${C.muted}"></i>SPY</span><span class="legend-note">tap or hover for values</span></div>`;
   return svg;
 }
 
@@ -331,7 +409,7 @@ function targetGauge(t) {
   const dot = (v, col, label, up) => v == null ? "" :
     `<circle cx="${x(v).toFixed(1)}" cy="${axis}" r="${MARK.dot}" fill="${col}" stroke="${C.panel}" stroke-width="${MARK.ring}"/>`
     + `<text x="${ax(v).toFixed(1)}" y="${up ? axis - 12 : axis + 18}" fill="${col}" font-size="10" font-weight="600" text-anchor="${anchor(v)}">${label} $${v.toFixed(0)}</text>`;
-  return `<svg viewBox="0 0 ${W} ${H}" class="gauge" role="img">
+  return `<svg viewBox="0 0 ${W} ${H}" class="gauge" role="img" aria-label="Analyst price targets: low $${t.low.toFixed(0)}, ${t.mean != null ? `mean $${t.mean.toFixed(0)}, ` : ""}high $${t.high.toFixed(0)}. Price now $${t.current.toFixed(0)}.">
     <line x1="${x(t.low).toFixed(1)}" y1="${axis}" x2="${x(t.high).toFixed(1)}" y2="${axis}" stroke="${C.line}" stroke-width="5" stroke-linecap="round"/>
     <line x1="${x(Math.min(t.current, t.mean ?? t.current)).toFixed(1)}" y1="${axis}" x2="${x(Math.max(t.current, t.mean ?? t.current)).toFixed(1)}" y2="${axis}" stroke="${SERIES[0]}" stroke-width="5" stroke-linecap="round" opacity="0.5"/>
     ${tick(t.low, "low", true)}
@@ -358,14 +436,21 @@ function ratingBar(recs) {
   let bars = "";
   seg.forEach(([n, v, col]) => {
     const w = (v / total) * W; if (w <= 0) return;
-    bars += `<rect x="${xacc.toFixed(1)}" y="0" width="${Math.max(0, w - gap).toFixed(1)}" height="${H}" rx="2" fill="${col}"><title>${n}: ${v}</title></rect>`;
-    if (w > 22) bars += `<text x="${(xacc + (w - gap) / 2).toFixed(1)}" y="16" fill="#fff" font-size="11" font-weight="700" text-anchor="middle">${v}</text>`;
+    bars += `<rect x="${xacc.toFixed(1)}" y="0" width="${Math.max(0, w - gap).toFixed(1)}" height="${H}" rx="2" fill="${col}"/>`;
+    if (w > 22) bars += `<text x="${(xacc + (w - gap) / 2).toFixed(1)}" y="16" fill="${inkOn(col)}" font-size="11" font-weight="700" text-anchor="middle">${v}</text>`;
     xacc += w;
   });
   const legend = seg.map(([n, v, col]) =>
     `<span><i style="background:${col}"></i>${n} (${v})</span>`).join("");
-  return `<svg viewBox="0 0 ${W} ${H}" class="ratingbar" preserveAspectRatio="none" role="img">${bars}</svg>
+  return `<svg viewBox="0 0 ${W} ${H}" class="ratingbar" preserveAspectRatio="none" role="img" aria-label="Analyst ratings: ${seg.map(([n, v]) => `${v} ${n.toLowerCase()}`).join(", ")}.">${bars}</svg>
     <div class="legend wrap">${legend}</div>`;
+}
+
+// Near-black or white, whichever reads better on a hex colour.
+function inkOn(hex) {
+  const c = [1, 3, 5].map((i) => parseInt(String(hex).trim().slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2] > 0.179 ? "#10141c" : "#ffffff";
 }
 
 // Blend two hex colours (t = weight of b). Used for the rating scale's mid steps.
@@ -383,7 +468,7 @@ function mix(a, b, t) {
 }
 
 // ---------- Fundamentals ----------
-function fundamentalsSection(fu, pe) {
+function fundamentalsSection(fu, pe, bank) {
   if (!fu || fu.error || !fu.years || !fu.years.length) {
     return `<div class="card"><h3>Fundamentals</h3><div class="na">${
       esc((fu && fu.error) || "No financial statements available.")}</div></div>`;
@@ -394,26 +479,34 @@ function fundamentalsSection(fu, pe) {
 
   let html = `<h2 class="secdiv">Fundamentals — ${yr[0]}–${yr[yr.length - 1]}</h2>`;
 
+  if (bank) html += `<p class="banknote">This is a lender, so it's shown with bank measures: interest earned after paying depositors, ` +
+    `loans, and returns on assets and tangible equity. Gross margin, EBITDA and free cash flow don't describe a bank.</p>`;
+
   html += `<div class="grid2">
     <div class="card"><h3>Revenue &amp; YoY growth</h3>${barChart(yr, fu.revenue, {
-      fmt: money, color: SERIES[0], deltas: fu.revenue_yoy })}</div>
-    <div class="card"><h3>Margins</h3>${multiLine(yr, [
+      fmt: money, color: SERIES[0], deltas: fu.revenue_yoy, title: "Revenue" })}</div>
+    <div class="card"><h3>Margins</h3>${multiLine(yr, bank ? [
+      { name: "Pre-tax", values: fu.pretax_margin, color: SERIES[0] },
+      { name: "Net", values: fu.net_margin, color: SERIES[2] },
+    ] : [
       { name: "Gross", values: fu.gross_margin, color: SERIES[0] },
       { name: "Operating", values: fu.operating_margin, color: SERIES[1] },
       { name: "Net", values: fu.net_margin, color: SERIES[2] },
-    ])}</div>
+    ], "Margins")}</div>
   </div>`;
 
   html += `<div class="grid2">
     <div class="card"><h3>Net income</h3>${barChart(yr, fu.net_income, {
-      fmt: money, colorFn: (v) => (v >= 0 ? C.up : C.down) })}</div>
-    <div class="card"><h3>Free cash flow</h3>${barChart(yr, fu.free_cash_flow, {
-      fmt: money, colorFn: (v) => (v >= 0 ? C.up : C.down) })}</div>
+      fmt: money, colorFn: (v) => (v >= 0 ? C.up : C.down), title: "Net income" })}</div>
+    ${bank ? `<div class="card"><h3>Net interest income</h3>${barChart(yr, fu.net_interest_income, {
+      fmt: money, color: SERIES[0], title: "Net interest income" })}</div>`
+      : `<div class="card"><h3>Free cash flow</h3>${barChart(yr, fu.free_cash_flow, {
+      fmt: money, colorFn: (v) => (v >= 0 ? C.up : C.down), title: "Free cash flow" })}</div>`}
   </div>`;
 
   html += `<div class="grid2">
     <div class="card"><h3>Diluted EPS</h3>${barChart(yr, fu.eps, {
-      fmt: (v) => "$" + num(v, 2), colorFn: (v) => (v >= 0 ? C.accent : C.down) })}</div>
+      fmt: (v) => "$" + num(v, 2), colorFn: (v) => (v >= 0 ? C.accent : C.down), title: "Diluted earnings per share" })}</div>
     <div class="card"><h3>Valuation history — year-end P/E</h3>${peHistoryChart(pe)}</div>
   </div>`;
 
@@ -421,11 +514,21 @@ function fundamentalsSection(fu, pe) {
     html += `<div class="card"><h3>Quarterly revenue &amp; net income</h3>${groupedBars(q.labels, [
       { name: "Revenue", values: q.revenue, color: SERIES[0] },
       { name: "Net income", values: q.net_income, color: SERIES[2] },
-    ], money)}</div>`;
+    ], money, "Quarterly revenue and net income")}</div>`;
   }
 
   // Database-style statement table.
-  const rows = [
+  const rows = bank ? [
+    ["Revenue", fu.revenue, money], ["Net interest income", fu.net_interest_income, money],
+    ["Pre-tax income", fu.pretax_income, money], ["Net income", fu.net_income, money],
+    ["Diluted EPS", fu.eps, (v) => "$" + num(v, 2)],
+    ["Total assets", fu.total_assets, money], ["Net loans", fu.net_loans, money],
+    ["Equity", fu.equity, money], ["Tangible book value", fu.tangible_book, money],
+    ["Pre-tax margin", fu.pretax_margin, fmtPct], ["Net margin", fu.net_margin, fmtPct],
+    ["Return on assets", fu.roa, (v) => fmtPct(v, 2)], ["Return on tangible equity", fu.rotce, fmtPct],
+    ["Equity / assets", fu.equity_to_assets, (v) => `${(v * 100).toFixed(1)}%`],
+    ["Revenue YoY", fu.revenue_yoy, fmtPct], ["Loans YoY", fu.loans_yoy, fmtPct], ["EPS YoY", fu.eps_yoy, fmtPct],
+  ] : [
     ["Revenue", fu.revenue, money], ["Gross profit", fu.gross_profit, money],
     ["Operating income", fu.operating_income, money], ["Net income", fu.net_income, money],
     ["EBITDA", fu.ebitda, money], ["Diluted EPS", fu.eps, (v) => "$" + num(v, 2)],
@@ -475,7 +578,9 @@ function barChart(labels, values, opts = {}) {
   const n = labels.length, slot = (W - 2 * padX) / n;
   const y = (v) => padT + (1 - (v - b.lo) / (b.hi - b.lo)) * (H - padT - padB);
   const y0 = y(0);
-  let svg = `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img">
+  const tips = { n: [opts.title || "Value", ...(dels.length ? ["Change"] : [])], c: [opts.color || C.accent, C.muted], p: labels.map((lab, i) =>
+    [+(padX + slot * i + slot / 2).toFixed(1), lab, values[i] == null ? "—" : fmt(values[i]), ...(dels.length ? [dels[i] == null ? null : fmtPct(dels[i], 0)] : [])]) };
+  let svg = `<svg viewBox="0 0 ${W} ${H}" class="chart" ${chartAttrs(opts.title || "Bar chart", tips)}>
     <line x1="${padX}" y1="${y0.toFixed(1)}" x2="${W - padX}" y2="${y0.toFixed(1)}" stroke="${C.line}"/>`;
   labels.forEach((lab, i) => {
     const v = values[i], cx = padX + slot * i + slot / 2;
@@ -483,7 +588,7 @@ function barChart(labels, values, opts = {}) {
       const col = opts.color || (opts.colorFn ? opts.colorFn(v) : C.accent);
       const { x, w } = barBox(cx, slot, 0.7);
       const yv = y(v), lblY = v >= 0 ? Math.min(yv, y0) - 6 : Math.max(yv, y0) + 13;
-      svg += `<path d="${barPath(x, w, yv, y0, MARK.radius)}" fill="${col}" class="mk"><title>${lab}: ${fmt(v)}</title></path>`;
+      svg += `<path d="${barPath(x, w, yv, y0, MARK.radius)}" fill="${col}" class="mk"/>`;
       svg += `<text x="${cx.toFixed(1)}" y="${lblY.toFixed(1)}" fill="${C.text}" font-size="10" text-anchor="middle">${fmt(v)}</text>`;
       const d = dels[i];
       if (d != null) svg += `<text x="${cx.toFixed(1)}" y="${(lblY - 11).toFixed(1)}" fill="${d >= 0 ? C.up : C.down}" font-size="9.5" font-weight="600" text-anchor="middle">${d >= 0 ? "+" : "−"}${Math.abs(d * 100).toFixed(0)}%</text>`;
@@ -496,7 +601,7 @@ function barChart(labels, values, opts = {}) {
   return svg;
 }
 
-function groupedBars(labels, series, fmt) {
+function groupedBars(labels, series, fmt, title) {
   const all = series.flatMap((s) => s.values || []);
   const b = _bounds(all);
   if (!b) return `<div class="na">No data.</div>`;
@@ -505,7 +610,9 @@ function groupedBars(labels, series, fmt) {
   const bw = Math.min((slot * 0.78) / k, 18);
   const y = (v) => padT + (1 - (v - b.lo) / (b.hi - b.lo)) * (H - padT - padB);
   const y0 = y(0);
-  let svg = `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img">
+  const tips = { n: series.map((s) => s.name), c: series.map((s) => s.color), p: labels.map((lab, i) =>
+    [+(padX + slot * i + slot / 2).toFixed(1), lab, ...series.map((s) => { const v = (s.values || [])[i]; return v == null ? null : String(fmt ? fmt(v) : v); })]) };
+  let svg = `<svg viewBox="0 0 ${W} ${H}" class="chart" ${chartAttrs(title || "Bar chart", tips)}>
     <line x1="${padX}" y1="${y0.toFixed(1)}" x2="${W - padX}" y2="${y0.toFixed(1)}" stroke="${C.line}"/>`;
   labels.forEach((lab, i) => {
     const gcx = padX + slot * i + slot / 2, x0 = gcx - (bw * k) / 2;
@@ -513,12 +620,12 @@ function groupedBars(labels, series, fmt) {
       const v = (s.values || [])[i];
       if (v == null) return;
       const x = x0 + bw * j + MARK.barGap / 2, w = bw - MARK.barGap;
-      svg += `<path d="${barPath(x, w, y(v), y0, 3)}" fill="${s.color}" class="mk"><title>${s.name} · ${lab}: ${fmt ? fmt(v) : v}</title></path>`;
+      svg += `<path d="${barPath(x, w, y(v), y0, 3)}" fill="${s.color}" class="mk"/>`;
     });
     svg += `<text x="${gcx.toFixed(1)}" y="${H - 9}" fill="${C.muted}" font-size="11" text-anchor="middle">${lab}</text>`;
   });
   svg += `</svg><div class="legend">` +
-    series.map((s) => `<span><i style="background:${s.color}"></i>${s.name}</span>`).join("") + `</div>`;
+    series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("") + `</div>`;
   return svg;
 }
 
@@ -530,7 +637,7 @@ function lineLegend(series) {
 
 // Shared multi-series line renderer. fmt formats the y ticks + tooltip values;
 // `raw` keeps values as-is (P/E), otherwise they're percentages.
-function _lines(labels, series, { fmt, raw, area } = {}) {
+function _lines(labels, series, { fmt, raw, area, title } = {}) {
   const all = series.flatMap((s) => s.values || []).filter((v) => v != null);
   if (!all.length) return `<div class="na">No data.</div>`;
   let lo = Math.min(...all), hi = Math.max(...all);
@@ -542,7 +649,10 @@ function _lines(labels, series, { fmt, raw, area } = {}) {
   const n = labels.length;
   const x = (i) => padL + (n === 1 ? 0.5 : i / (n - 1)) * (W - padL - padR);
   const y = (v) => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
-  let svg = `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img">`;
+  const tipF = fmt || ((v) => `${(v * 100).toFixed(1)}%`);
+  const tips = { n: series.map((s) => s.name), c: series.map((s) => s.color), p: labels.map((lab, i) =>
+    [+x(i).toFixed(1), lab, ...series.map((s) => { const v = (s.values || [])[i]; return v == null ? null : tipF(v); })]) };
+  let svg = `<svg viewBox="0 0 ${W} ${H}" class="chart" ${chartAttrs(title || "Line chart", tips)}>`;
   [hi, (hi + lo) / 2, lo].forEach((gv) => {
     svg += `<line x1="${padL}" y1="${y(gv).toFixed(1)}" x2="${W - padR}" y2="${y(gv).toFixed(1)}" stroke="${C.line}"/>`
       + `<text x="${(padL - 6).toFixed(1)}" y="${(y(gv) + 3.5).toFixed(1)}" fill="${C.muted}" font-size="10" text-anchor="end">${f(gv)}</text>`;
@@ -563,28 +673,28 @@ function _lines(labels, series, { fmt, raw, area } = {}) {
     // Surface-coloured ring keeps two markers legible where the lines cross.
     (s.values || []).forEach((v, i) => {
       if (v == null) return;
-      svg += `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="${MARK.dot}" fill="${s.color}" stroke="${C.panel}" stroke-width="${MARK.ring}" class="mk"><title>${s.name} · ${labels[i]}: ${f(v)}</title></circle>`;
+      svg += `<circle cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="${MARK.dot}" fill="${s.color}" stroke="${C.panel}" stroke-width="${MARK.ring}" class="mk"/>`;
     });
   });
   svg += `</svg>` + (series.length > 1 ? lineLegend(series) : "");
   return svg;
 }
 
-function multiLine(labels, series) {
-  return _lines(labels, series, {});
+function multiLine(labels, series, title) {
+  return _lines(labels, series, { title });
 }
 
 function peHistoryChart(pe) {
   if (!pe || !pe.pe || !pe.pe.some((v) => v != null))
     return `<div class="na">P/E history unavailable.</div>`;
   return multiLineRaw(pe.years, [{ name: "P/E", values: pe.pe, color: SERIES[0] }],
-    (v) => v.toFixed(0) + "x");
+    (v) => v.toFixed(0) + "x", "Price to earnings at each year end");
 }
 
 // Line chart for non-percent values (e.g. P/E multiple) — single-series gets a
 // soft area fill under the line.
-function multiLineRaw(labels, series, fmt) {
-  return _lines(labels, series, { fmt, raw: true, area: true });
+function multiLineRaw(labels, series, fmt, title) {
+  return _lines(labels, series, { fmt, raw: true, area: true, title });
 }
 
 // Peer comparison vs sector median (data injected by the SPA as p._peers).
@@ -598,10 +708,10 @@ function peerSection(peers, stockReturns, ticker) {
   // distinct from the sector-median orange and the grey SPY on every theme, where
   // the page accent (a warm gold on Amber/Carbon) would sit too close to orange.
   const chart = groupedBars(wins, [
-    { name: esc(ticker || "This stock"), values: wins.map((w) => stockReturns[w]), color: SERIES[0] },
-    { name: `${esc(peers.sector)} median`, values: wins.map((w) => peers.median[w]), color: SERIES[1] },
+    { name: ticker || "This stock", values: wins.map((w) => stockReturns[w]), color: SERIES[0] },
+    { name: `${peers.sector} median`, values: wins.map((w) => peers.median[w]), color: SERIES[1] },
     { name: "SPY", values: wins.map((w) => (peers.spy || {})[w]), color: C.muted },
-  ], (v) => (v * 100).toFixed(0) + "%");
+  ], (v) => fmtPct(v), `Returns against the ${peers.sector} median and SPY`);
   return `<div class="card"><h3>Peers — vs ${esc(peers.sector)} sector</h3>
     <div class="sub2" style="margin:0 0 10px">${rankTxt}</div>${chart}</div>`;
 }

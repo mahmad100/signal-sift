@@ -7,7 +7,7 @@ let WINDOWS = ["1D", "1W", "1M", "3M", "6M", "9M", "1Y", "2Y", "3Y", "4Y", "5Y"]
 
 // Bump when the cached payload shape changes; stale local caches self-purge.
 // Keep in step with the server schema stamps in company.py / fundamentals.py.
-const APP_SCHEMA = "9";
+const APP_SCHEMA = "10";
 function purgeStaleCaches() {
   if (localStorage.getItem("ss-schema") === APP_SCHEMA) return;
   // Drop data caches + the retired filter-bar keys; keep theme + the new ss-table.
@@ -905,7 +905,8 @@ function wtTimeChart(el, t, series, opts = {}) {
   const x = (ms) => padL + ((ms - t0) / (t1 - t0 || 1)) * (W - padL - padR);
   const y = (v) => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
 
-  let svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" class="wtchart" role="img">`;
+  let svg = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" class="wtchart" role="img" aria-label="${esc(`Line chart, ${wtDate(t0, true)} to ${wtDate(t1, true)}. Latest: ` +
+    series.filter((s) => s.values[s.values.length - 1] != null).map((s) => `${s.name} ${String(labFmt(s.values[s.values.length - 1])).replace(/<[^>]*>/g, "")}`).join(", ") + ".")}">`;
   for (let v = lo; v <= hi + step / 2; v += step) {
     const gy = y(v).toFixed(1);
     svg += `<line x1="${padL}" y1="${gy}" x2="${W - padR}" y2="${gy}" stroke="${C.line}"/>` +
@@ -2104,6 +2105,7 @@ async function firstLoad() {
       `<button class="linkbtn" id="retryLoad">Try again</button>`);
     $("retryLoad").onclick = firstLoad;
   }
+  if (window.ssIntroDone) window.ssIntroDone();   // never keep the intro over a page (or error) that's ready
 }
 
 boot();

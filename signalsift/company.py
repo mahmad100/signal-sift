@@ -8,7 +8,7 @@ import config
 from . import analysts, cache, edgar, fundamentals, news, prices
 
 # Bump when the profile payload shape changes (e.g. long windows in returns).
-_SCHEMA = 7
+_SCHEMA = 8
 
 # A profile with pieces missing because a source failed is kept only this long, so
 # a bad minute at Yahoo or SEC can't blank a page for the rest of the day.
@@ -117,6 +117,7 @@ def profile(ticker: str) -> dict:
 
     result = {
         "ticker": ticker.upper(),
+        "kind": "bank" if fundamentals.is_lender(_g(info, "industry"), fund) else None,
         "identity": {
             "name": _g(info, "longName", "shortName") or ticker.upper(),
             "sector": _g(info, "sector"),
@@ -143,6 +144,7 @@ def profile(ticker: str) -> dict:
             "forward_pe": _g(info, "forwardPE"),
             "peg": _g(info, "trailingPegRatio", "pegRatio"),
             "price_to_book": _g(info, "priceToBook"),
+            "price_to_tangible": _price_to_tangible(_g(info, "marketCap"), fund),
             "price_to_sales": _g(info, "priceToSalesTrailing12Months"),
             "ev_ebitda": _g(info, "enterpriseToEbitda"),
             "ev_revenue": _g(info, "enterpriseToRevenue"),
@@ -152,6 +154,7 @@ def profile(ticker: str) -> dict:
             "operating_margin": _g(info, "operatingMargins"),
             "profit_margin": _g(info, "profitMargins"),
             "roe": _g(info, "returnOnEquity"),
+            "roa": _g(info, "returnOnAssets"),
             "revenue_growth": _g(info, "revenueGrowth"),
             "earnings_growth": _g(info, "earningsGrowth", "earningsQuarterlyGrowth"),
             "total_revenue": _g(info, "totalRevenue"),
@@ -174,6 +177,12 @@ def profile(ticker: str) -> dict:
         or result["news"].get("error") or result["filings"].get("error"))
     cache.set(key + "_partial" if result["partial"] else key, result, version=_SCHEMA)
     return result
+
+
+def _price_to_tangible(market_cap, fund):
+    """Market value over tangible common equity at the last fiscal year end."""
+    book = [v for v in (fund or {}).get("tangible_book") or [] if v is not None]
+    return market_cap / book[-1] if market_cap and book and book[-1] > 0 else None
 
 
 def _finite(v):
