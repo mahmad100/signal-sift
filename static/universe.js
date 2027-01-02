@@ -73,7 +73,50 @@ function uvRegions(counts) {
     if (!best) break;
     got[own[best[1]]]--; got[best[2]]++; own[best[1]] = best[2];
   }
-  return { pts, own, centres };
+  return { pts, own, centres, w };
+}
+// How far inside sector s a direction is (0 = on the line, negative = outside), and the
+// way back in from whichever neighbour is nearest. Borders are flat cuts through the sphere.
+function uvInside(d, s, R) {
+  const a = R.centres[s]; let m = Infinity, n = null;
+  R.centres.forEach((b, o) => {
+    if (o === s) return;
+    const l = Math.sqrt(uvDist2(a, b)), v = [0, 1, 2].map((k) => (a[k] - b[k]) / l), q = v[0] * d[0] + v[1] * d[1] + v[2] * d[2] + (R.w[s] - R.w[o]) / (2 * l);
+    if (q < m) { m = q; n = v; }
+  });
+  return [m, n];
+}
+const uvSectorAt = (d, R) => R.centres.reduce((b, c, i) => { const v = 2 * (c[0] * d[0] + c[1] * d[1] + c[2] * d[2]) + R.w[i]; return v > b[0] ? [v, i] : b; }, [-Infinity, 0])[1];
+// Keep every company inside its own sector, off its neighbours, and clear of the sector's name.
+function uvSettle(stars, R, spots) {
+  for (let it = 0; it < 70; it++) {
+    for (let i = 0; i < stars.length; i++) for (let j = i + 1; j < stars.length; j++) {
+      const a = stars[i], b = stars[j]; if (a.sector !== b.sector) continue;
+      const need = a.size + b.size + 0.016, d2 = uvDist2(a.dir, b.dir); if (d2 >= need * need) continue;
+      const d = Math.sqrt(d2) || 1e-4, push = (need - d) / d, ma = b.size / (a.size + b.size);
+      for (let k = 0; k < 3; k++) { const q = (b.dir[k] - a.dir[k]) * push; a.dir[k] -= q * ma; b.dir[k] += q * (1 - ma); }
+    }
+    stars.forEach((x) => {
+      const L = spots && spots[x.sector];
+      if (L) {
+        const dx = uvDot(x.dir, L.side), dy = uvDot(x.dir, L.up) - uvDot(L.dir, L.up), w = L.w + x.size, h = L.h + x.size, r = Math.hypot(dx / w, dy / h);
+        if (r < 1 && uvDot(x.dir, L.dir) > 0) { const k = (1 - r) * 0.5, sy = dy > 0 && r > 0.5 ? 1 : -1; for (let a = 0; a < 3; a++) x.dir[a] += L.side[a] * dx * k + L.up[a] * sy * h * k; }
+      }
+      for (let n = 0; n < 2; n++) { const [m, v] = uvInside(x.dir, x.sector, R), need = x.size + 0.02; if (m < need) for (let a = 0; a < 3; a++) x.dir[a] += v[a] * (need - m); }
+      x.dir = uvNorm(x.dir);
+    });
+  }
+}
+const uvDot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+// Where a sector's name sits: as high in its region as it fits.
+function uvNameSpot(s, R, w, h) {
+  const c = R.centres[s], up = uvNorm([0, 1, 0].map((v, k) => v - c[1] * c[k])), side = [up[1] * c[2] - up[2] * c[1], up[2] * c[0] - up[0] * c[2], up[0] * c[1] - up[1] * c[0]];
+  let best = c;
+  for (let t = 0; t < 0.46; t += 0.02) {
+    const d = c.map((v, k) => v * Math.cos(t) + up[k] * Math.sin(t)), ok = [-1, 1].every((q) => uvInside(uvNorm(d.map((v, k) => v + side[k] * w * q + up[k] * h)), s, R)[0] > 0.015);
+    if (ok) best = d;
+  }
+  return { dir: best, up, side, w, h };
 }
 
 // Percentile 0-1 of each value among the rest (null stays null).
@@ -89,7 +132,7 @@ function uvBuild() {
   rows.forEach((r) => (groups[r.sector] ||= []).push(r));
   const spy = (State.base.meta.benchmark_returns || {})["1Y"] || 0;
   const names = Object.keys(groups).sort((a, b) => groups[b].length - groups[a].length);
-  const { pts, own, centres } = uvRegions(names.map((n) => groups[n].length));
+  const R = uvRegions(names.map((n) => groups[n].length)), { pts, own, centres } = R;
   const top = Math.max(...rows.map((r) => r.market_cap));
   const f = (k) => rows.map((r) => (r.f ? r.f[k] : null));
   const pe = uvRanks(f("fpe"), 1), ev = uvRanks(f("ev_ebitda"), 1), rg = uvRanks(f("rev_growth")), eg = uvRanks(f("eps_growth"));
@@ -108,15 +151,9 @@ function uvBuild() {
         p: [0, 0, 0], v: [0, 0, 0], goal: [0, 0, 0], c: [0.5, 0.5, 0.5], cg: [0.5, 0.5, 0.5], a: 1, ag: 1, sx: 0, sy: 0, sr: 0, depth: 0 });
     });
   });
-  // Nudge big companies' neighbours aside so nothing hides inside a giant.
-  for (let it = 0; it < 40; it++) for (let i = 0; i < stars.length; i++) for (let j = i + 1; j < stars.length; j++) {
-    const a = stars[i], b = stars[j], need = a.size + b.size + 0.012, d2 = uvDist2(a.dir, b.dir);
-    if (d2 >= need * need) continue;
-    const d = Math.sqrt(d2) || 1e-4, push = (need - d) / d / 2, ma = b.size / (a.size + b.size), mb = 1 - ma;
-    for (let k = 0; k < 3; k++) { const q = (b.dir[k] - a.dir[k]) * push * 2; a.dir[k] -= q * ma; b.dir[k] += q * mb; }
-    a.dir = uvNorm(a.dir); b.dir = uvNorm(b.dir);
-  }
-  Uv.sectors = names.map((name, s) => ({ name, dir: uvNorm([0, 1, 2].map((k) => stars.filter((x) => x.sector === s).reduce((a, x) => a + x.dir[k], 0))) }));
+  const spots = names.map((n, s) => uvNameSpot(s, R, 0.15, / /.test(uvShortName(n)) ? 0.1 : 0.075));
+  uvSettle(stars, R, spots);
+  Uv.map = R; Uv.sectors = names.map((name, s) => ({ name, dir: centres[s], spot: spots[s].dir, c: [0.5, 0.5, 0.5], cg: [0.5, 0.5, 0.5], lit: 0, t: 0 }));
   // First time in, the points fly in from deep space and settle.
   const old = new Map(Uv.stars.map((x) => [x.r.ticker, x]));
   stars.forEach((x) => { const o = old.get(x.r.ticker); if (o) { x.p = o.p; x.c = o.c; } else if (!fxCalm()) { const k = 4 + Math.random() * 5; x.p = uvNorm([0, 1, 2].map(() => Math.random() - 0.5)).map((v) => v * k); } });
@@ -143,10 +180,7 @@ function uvPlace(wave) {
     const flat = !uvRound() && x[Uv.world];
     if (flat) x.goal = flat;
     else if (!uvRound()) x.goal = [x.dir[0] * 3, -2, x.dir[2] * 3];
-    else {
-      const up = Uv.world === "today" ? uvLift(uvOdd(x.r), 2.5) * 0.17 : uvLift(uvEffect(x.r), 0.1) * 0.24;
-      x.goal = x.dir.map((d) => d * (1 + x.size * 0.5 + up));
-    }
+    else x.goal = x.dir;                                   // exactly on the glass, so it can't drift over a line
     // A change of view ripples outwards from the front instead of snapping.
     x.wait = wave && !fxCalm() ? 0.34 * (0.5 - x.dir[2] * Math.cos(Uv.yaw) * 0.5 - x.dir[0] * Math.sin(Uv.yaw) * 0.5) : 0;
     if (fxCalm()) { x.p = x.goal.slice(); x.v = [0, 0, 0]; }
@@ -167,16 +201,25 @@ function uvPaint() {
     const k = x.loud ** 1.1, c = t >= 0 ? Uv.col.up : Uv.col.down;
     x.cg = Uv.col.mid.map((m, n) => m + (c[n] - m) * k);
   });
+  // Each pane takes the colour of its typical company.
+  (Uv.sectors || []).forEach((s, i) => {
+    const all = Uv.stars.filter((x) => x.sector === i), v = Uv.world === "whatif" ? all.map((x) => uvEffect(x.r) || 0) : all.map((x) => x.r.returns[Uv.over]).filter((q) => q != null);
+    s.val = v.length ? median(v) : null;
+    const full = Uv.world === "whatif" ? 0.05 : 0.016 * Math.sqrt(UV_WINDOWS[Uv.over][1]), t = uvClamp((s.val || 0) / full, -1, 1), c = t >= 0 ? Uv.col.up : Uv.col.down;
+    s.cg = Uv.col.accent.map((m, n) => m + (c[n] - m) * Math.min(1, Math.abs(t) * 1.6)); s.tg = Math.abs(t); s.html = null;
+  });
 }
+// Everyday names, short enough to sit on the globe.
+const uvShortName = (n) => ({ "Information Technology": "Technology", "Communication Services": "Communication" }[n] || n);
 // Fade everything outside the chosen sector, or outside a highlighted set.
 function uvDim() {
   const zone = UV_ZONES[Uv.world] && UV_ZONES[Uv.world].find((z) => z.id === Uv.zone[Uv.world]);
   Uv.stars.forEach((x) => {
     if (!uvRound() && !x[Uv.world]) { x.ag = 0; return; }
-    if (Uv.sector != null && x.sector !== Uv.sector) { x.ag = 0.1; return; }
+    if (Uv.sector != null && uvRound()) { x.ag = x.sector === Uv.sector ? (Uv.world === "whatif" && uvEffect(x.r) == null ? 0.4 : 1) : 0.1; return; }
     if (zone) { x.ag = zone.is(x) ? 1 : 0.16; return; }
     // Ordinary days recede, so what is left standing out is worth a look.
-    x.ag = Uv.world === "whatif" ? (uvEffect(x.r) == null ? 0.13 : 0.45 + 0.55 * x.loud) : 0.32 + 0.68 * Math.min(1, x.loud * 1.4);
+    x.ag = Uv.world === "whatif" ? (uvEffect(x.r) == null ? 0.13 : 0.45 + 0.55 * x.loud) : 0.5 + 0.5 * Math.min(1, x.loud * 1.4);
   });
   Uv.idle = Math.min(Uv.idle, 1);
 }
@@ -184,24 +227,39 @@ function uvDim() {
 // ---------------- Drawing ----------------
 const UV_STAR_VS = `#version 300 es
 in vec2 q; in vec4 pos; in vec4 col; in float mark; uniform mat4 V; uniform vec2 P; uniform vec2 shift;
-out vec2 uv; out vec4 c; out float m;
-void main(){ vec4 e=V*vec4(pos.xyz,1.); e.xy+=q*pos.w*2.6; uv=q*2.6; c=col; m=mark; gl_Position=vec4(e.x*P.x+shift.x*-e.z,e.y*P.y+shift.y*-e.z,-e.z-.2,-e.z); }`;
+out vec2 uv; out vec4 c; out float m; out vec3 vp;
+void main(){ vec4 e=V*vec4(pos.xyz,1.); e.xy+=q*pos.w*2.6; vp=e.xyz; uv=q*2.6; c=col; m=mark; gl_Position=vec4(e.x*P.x+shift.x*-e.z,e.y*P.y+shift.y*-e.z,-e.z-.2,-e.z); }`;
 const UV_STAR_FS = `#version 300 es
 precision highp float; in vec2 uv; in vec4 c; in float m; uniform float light; uniform vec3 ink; out vec4 o;
 void main(){ float r=length(uv), w=fwidth(r); float body=1.-smoothstep(1.-w*1.5,1.,r);
   vec3 n=vec3(uv,sqrt(max(0.,1.-r*r))); float d=max(0.,dot(n,normalize(vec3(-.45,.65,.7))));
-  vec3 s=c.rgb*(mix(.42,.86,light)+mix(.72,.5,light)*d)+vec3(1.)*pow(d,26.)*.3; s+=c.rgb*pow(1.-n.z,3.)*.5;
-  float halo=pow(max(0.,1.-r/2.6),2.6)*mix(.42,.16,light);
+  vec3 s=c.rgb*(mix(.34,.8,light)+mix(.74,.42,light)*d)+vec3(1.)*(pow(d,60.)*.55+pow(d,9.)*.1); s+=mix(c.rgb,vec3(1.),.25)*pow(1.-n.z,3.5)*.55;
+  float halo=pow(max(0.,1.-r/2.6),2.8)*mix(.42,.14,light)*c.a*c.a;
   float ring=m*(1.-smoothstep(w*.8,w*1.8,abs(r-1.16-w*3.)))*.9;
   float a=max(body,halo*(1.-body)); vec3 rgb=mix(c.rgb,s,body)*a; rgb=mix(rgb,ink,ring); a=max(a,ring);
   o=vec4(rgb,a)*c.a; }`;
+// The globe: a ball of dark glass cut into one pane per sector. Everything is worked out
+// per pixel from where the eye's ray meets the sphere, so the lines stay sharp at any zoom.
 const UV_BALL_FS = `#version 300 es
-precision highp float; in vec2 uv; in vec4 c; in float m; uniform float light; uniform vec3 ink; uniform float face; out vec4 o;
-void main(){ float r=length(uv), w=fwidth(r); float body=1.-smoothstep(1.-w*1.5,1.,r); float z=sqrt(max(0.,1.-r*r));
-  float rim=pow(1.-z,2.6); vec3 N=vec3(uv,z); float sun=max(0.,dot(N,normalize(vec3(-.62,.7,.15)))); vec2 h=uv/max(r,.001);
-  float side=.16+.84*smoothstep(-.35,1.,dot(h,normalize(vec2(-.62,.7))));
-  float glow=pow(max(0.,1.-max(0.,r-1.)/1.6),9.)*(1.-body)*mix(.42,.2,light)*side;
-  float a=body*(mix(.58,.66,light)+.26*rim); vec3 rgb=(ink*(1.-.2*light)+c.rgb*(.03+.1*sun+1.15*rim*side))*a+mix(c.rgb,vec3(1.),.18)*glow; o=vec4(rgb,a+glow*.6)*c.a; }`;
+precision highp float; in vec3 vp; in vec4 c; uniform mat4 V; uniform float light; uniform vec3 ink; uniform vec4 C[16]; uniform vec4 T[16]; uniform float L[16]; uniform int count; out vec4 o;
+int own; float edge(vec3 N){ float b=-9.; own=0; for(int i=0;i<count;i++){ float s=2.*dot(N,C[i].xyz)+C[i].w; if(s>b){b=s;own=i;} }
+  float sum=0.; for(int i=0;i<count;i++){ if(i==own) continue; float m=(b-2.*dot(N,C[i].xyz)-C[i].w)/(2.*length(C[own].xyz-C[i].xyz)); sum+=exp(-m/.01); } return -.01*log(max(sum,1e-30)); }
+void main(){ vec3 d=normalize(vp), O=V[3].xyz; float tc=dot(O,d), r=length(O-d*tc), w=fwidth(r), body=1.-smoothstep(1.-w*1.5,1.,r), z=sqrt(max(0.,1.-r*r));
+  mat3 B=transpose(mat3(V)); vec3 Nv=d*(tc-z)-O; vec3 N=B*Nv; vec2 h=normalize(Nv.xy+1e-5);
+  float side=.14+.86*smoothstep(-.35,1.,dot(h,normalize(vec2(-.62,.7))));
+  float far=edge(B*(d*(tc+z)-O)); vec3 gx=dFdx(N), gy=dFdy(N); float ef=edge(N), fw=max(sqrt(max(dot(gx,gx),dot(gy,gy)))*1.1,1e-5); int me=own; vec4 t=T[me]; float lit=L[me], on=max(0.,lit), off=max(0.,-lit);
+  fw=min(fw,.03); float line=1.-smoothstep(fw*.55,fw*1.7,ef); float seam=exp(-max(ef,0.)/.05), bevel=exp(-max(ef,0.)/.016);
+  float rim=pow(1.-z,2.8), sun=max(0.,dot(Nv,normalize(vec3(-.55,.68,.5)))), facing=smoothstep(.06,.5,z);
+  vec3 pane=ink*(1.-.14*light)+t.rgb*(mix(.055,.11,light)+.13*t.a+.2*on)*(.45+.9*sun)*(1.-.88*off);
+  pane+=t.rgb*(seam*(.10+.4*on)+bevel*(.16+.3*on))*facing*(.5+.7*sun)*(1.-.9*off)*mix(1.,.45,light);
+  pane+=vec3(1.)*pow(sun,22.)*mix(.07,.25,light)*(1.-line);
+  pane+=c.rgb*1.05*rim*side*mix(1.,.5,light);
+  float glass=body*mix(.74,.8,light); vec3 rgb=pane*glass;
+  vec3 lc=mix(mix(c.rgb,vec3(1.),.45),mix(c.rgb,vec3(.1,.14,.25),.35),light); float la=line*body*facing*min(1.,.5+.5*on)*(1.-.7*off)*(.6+.5*sun);
+  float fl=(1.-smoothstep(.004,.014,far))*body*.05*facing*(1.-light);
+  rgb+=c.rgb*fl; rgb=mix(rgb,lc,la); float a=max(glass,la);
+  float glow=pow(max(0.,1.-max(0.,r-1.)/1.5),11.)*(1.-body)*mix(.46,.2,light)*side;
+  o=vec4(rgb+mix(c.rgb,vec3(1.),.2)*glow,a+glow*.6)*c.a; }`;
 const UV_DOT_VS = `#version 300 es
 in vec3 pos; in float s; uniform mat4 V; uniform vec2 P; uniform vec2 shift; uniform float px; uniform float back; uniform float t; out float f; out float seed;
 void main(){ vec4 e=V*vec4(pos,1.); f=back>.5?1.:smoothstep(-.25,.35,dot(normalize(mat3(V)*pos),normalize(-e.xyz))); seed=.65+.35*sin(t*(.4+s)+s*40.);
@@ -237,8 +295,7 @@ function uvSetup() {
   [[1, 4, 0], [2, 4, 16], [3, 1, 32]].forEach(([l, n, o]) => { gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, gl.FLOAT, false, 36, o); gl.vertexAttribDivisor(l, 1); });
   const cloud = (pts) => { const v = gl.createVertexArray(); gl.bindVertexArray(v); buf(new Float32Array(pts.flat())); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 16, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 16, 12); return { v, n: pts.length }; };
   const rnd = (() => { let s = 7; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
-  G.skin = cloud(uvFib(3600).map((p) => [...p, rnd() * 0.5]));
-  G.sky = cloud(Array.from({ length: 1500 }, () => { const d = uvNorm([rnd() - 0.5, rnd() - 0.5, rnd() - 0.5]), k = 7 + rnd() * 9; return [d[0] * k, d[1] * k, d[2] * k, rnd()]; }));
+  G.sky = cloud(Array.from({ length: 900 }, () => { const d = uvNorm([rnd() - 0.5, rnd() - 0.5, rnd() - 0.5]), k = 7 + rnd() * 9; return [d[0] * k, d[1] * k, d[2] * k, rnd()]; }));
   const lines = (segs) => cloud(segs.map((p) => [...p, 0]));
   G.cross = lines([[-1.15, 0, 0], [1.15, 0, 0], [0, -1.05, 0], [0, 1.05, 0]]);
   gl.bindVertexArray(null);
@@ -273,7 +330,8 @@ function uvFrame(now) {
   Uv.mx += (Uv.px - Uv.mx) * ease(3.5); Uv.my += (Uv.py - Uv.my) * ease(3.5);
   const lean = calm ? 0 : 0.11, V = uvView(Uv.yaw + Uv.mx * lean, Uv.pitch - Uv.my * lean);
 
-  const W = cv.width, H = cv.height, fl = 1.9, P = W > H ? [fl * H / W, fl] : [fl * 1.12, fl * 1.12 * W / H];
+  Uv.V = V;
+  const W = cv.width, H = cv.height, fl = 1.9, P = Uv.P = W > H ? [fl * H / W, fl] : [fl * 1.12, fl * 1.12 * W / H];
   const wide = innerWidth > 820;                          // make room for the words, or for the open card
   Uv.shift += ((wide ? (Uv.sel && innerWidth > 1180 ? -0.06 : innerWidth > 1180 ? 0 : Uv.sel ? -0.2 : 0.16) : 0) - Uv.shift) * (calm ? 1 : ease(4));
   Uv.rise += ((wide ? 0 : Uv.sel ? 0.47 : -0.02) - Uv.rise) * (calm ? 1 : ease(4));
@@ -283,7 +341,7 @@ function uvFrame(now) {
   const S = Uv.stars, ck = calm ? 1 : ease(5);
   for (let i = 0; i < S.length; i++) {
     const x = S[i], stiff = 16 + (i % 13) * 1.5, damp = 2 * Math.sqrt(stiff) * 0.86;
-    if (x.wait > 0) x.wait -= dt;
+    if (x.wait > 0) { x.wait -= dt; if (x.wait <= 0 && uvRound()) for (let a = 0; a < 3; a++) x.v[a] += x.dir[a] * 0.8; }
     else if (!calm) for (let a = 0; a < 3; a++) { x.v[a] += ((x.goal[a] - x.p[a]) * stiff - x.v[a] * damp) * dt; x.p[a] += x.v[a] * dt; }
     for (let a = 0; a < 3; a++) x.c[a] += (x.cg[a] - x.c[a]) * ck;
     x.a += (x.ag - x.a) * ck;
@@ -303,7 +361,7 @@ function uvFrame(now) {
     const o = i * 9, far = x.depth < mid - 0.1;
     if (far) cut = i + 1;
     data[o] = x.p[0]; data[o + 1] = x.p[1]; data[o + 2] = x.p[2]; data[o + 3] = x.size * x.big;
-    data[o + 4] = x.c[0]; data[o + 5] = x.c[1]; data[o + 6] = x.c[2]; data[o + 7] = x.a;
+    data[o + 4] = x.c[0]; data[o + 5] = x.c[1]; data[o + 6] = x.c[2]; data[o + 7] = x.a * (1 - Uv.ball * 0.8 * uvClamp((mid + 0.06 - x.depth) / 0.3, 0, 1));
     data[o + 8] = x === Uv.sel || x === Uv.point || isWatched(x.r.ticker) ? 1 : 0;
   });
   const n = order.length; data.set([0, 0, 0, 1, ...Uv.col.accent, Uv.ball, 0], n * 9);
@@ -324,10 +382,30 @@ function uvFrame(now) {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count);
   };
   draw(star, 0, cut);
-  if (Uv.ball > 0.01) { draw(ball, n, 1); dots(Uv.g.skin, [...Uv.col.accent, (Uv.light ? 0.5 : 0.55) * Uv.ball], false); }
+  if (Uv.ball > 0.01) { uvPanes(use, ball, ck); draw(ball, n, 1); }
   draw(star, cut, n - cut);
   uvLabels(V, P, W, H);
   if (Uv.frame % 3 === 0) uvHover();
+}
+
+// Hand the sector map, colours and highlights to the globe's shader.
+function uvPanes(use, ball, ck) {
+  const { gl } = Uv.g, S = Uv.sectors, C = new Float32Array(64), T = new Float32Array(64), L = new Float32Array(16), mine = Uv.sel ? Uv.sel.sector : Uv.sector;
+  S.slice(0, 16).forEach((s, i) => {
+    s.lit += ((mine === i ? 1 : mine != null ? (Uv.sel ? -0.35 : -1) : Uv.hot === i ? 0.8 : 0) - s.lit) * ck; s.t += ((s.tg || 0) - s.t) * ck;
+    for (let a = 0; a < 3; a++) s.c[a] += (s.cg[a] - s.c[a]) * ck;
+    C.set([...Uv.map.centres[i], Uv.map.w[i]], i * 4); T.set([...s.c, s.t], i * 4); L[i] = s.lit;
+  });
+  use(ball); gl.uniform4fv(ball.u["C[0]"], C); gl.uniform4fv(ball.u["T[0]"], T); gl.uniform1fv(ball.u["L[0]"], L); gl.uniform1i(ball.u.count, Math.min(16, S.length));
+}
+// Which sector is under a point on the screen? null when it misses the globe.
+function uvGround(x, y) {
+  if (!uvRound() || !Uv.V) return null;
+  const V = Uv.V, r = Uv.ratio, W = Uv.g.gl.canvas.width / r, H = Uv.g.gl.canvas.height / r;
+  const d = uvNorm([((x / W) * 2 - 1 - Uv.shift) / Uv.P[0], (1 - (y / H) * 2 - Uv.rise) / Uv.P[1], -1]), O = [V[12], V[13], V[14]], tc = uvDot(O, d), h = 1 - (uvDot(O, O) - tc * tc);
+  if (h < 0) return null;
+  const q = d.map((v, k) => v * (tc - Math.sqrt(h)) - O[k]);
+  return uvSectorAt([0, 1, 2].map((k) => V[k * 4] * q[0] + V[k * 4 + 1] * q[1] + V[k * 4 + 2] * q[2]), Uv.map);
 }
 
 // ---------------- Labels (HTML over the canvas, a fixed pool) ----------------
@@ -352,13 +430,15 @@ function uvLabels(V, P, W, H) {
   });
   if (Uv.secFor !== Uv.sectors) {
     Uv.secFor = Uv.sectors; Uv.secTags.forEach((b) => b.remove());
-    Uv.secTags = Uv.sectors.map((s, i) => { const b = document.createElement("button"); b.className = "uv-sec"; b.textContent = s.name; b.onclick = () => uvSector(i); box.appendChild(b); return b; });
+    Uv.secTags = Uv.sectors.map((s, i) => { const b = document.createElement("button"); b.className = "uv-sec"; b.setAttribute("aria-label", s.name); b.onmouseenter = () => { Uv.tagHot = i; }; b.onmouseleave = () => { Uv.tagHot = null; }; b.onclick = () => uvSector(i); box.appendChild(b); return b; });
   }
   Uv.sectors.forEach((s, i) => {
-    const d = s.dir.map((v) => v * 1.16), ez = V[2] * d[0] + V[6] * d[1] + V[10] * d[2] + V[14], b = Uv.secTags[i];
-    const show = uvRound() && !Uv.sel && ez > mid + 0.35 && (Uv.sector == null || Uv.sector === i) && Uv.dist > 1.9;
-    if (b.dataset.on !== String(show)) { b.dataset.on = show; b.style.opacity = show ? 1 : 0; b.style.pointerEvents = show ? "auto" : "none"; b.tabIndex = show ? 0 : -1; }
-    if (show) b.style.transform = `translate3d(${((((V[0] * d[0] + V[4] * d[1] + V[8] * d[2] + V[12]) * P[0]) / -ez + Uv.shift + 1) / 2 * W / r).toFixed(1)}px,${((1 - ((V[1] * d[0] + V[5] * d[1] + V[9] * d[2] + V[13] + 0.2) * P[1]) / -ez - Uv.rise) / 2 * H / r).toFixed(1)}px,0) translate(-50%,-50%)`;
+    const d = s.spot, ez = V[2] * d[0] + V[6] * d[1] + V[10] * d[2] + V[14], b = Uv.secTags[i];
+    if (s.html == null) { s.html = `${esc(uvShortName(s.name))}${s.val == null ? "" : Uv.world === "whatif" && Math.abs(s.val) < 0.0005 ? '<i class="flat">little link</i>' : `<i class="${s.val >= 0 ? "ret-up" : "ret-down"}">${uvPc(s.val)}</i>`}`; b.innerHTML = s.html; }
+    const face = uvClamp((ez - mid - (innerWidth > 820 ? 0.46 : 0.5)) / 0.12, 0, 1) * (Uv.sector == null || Uv.sector === i ? 1 : 0.4) * (Uv.sel ? 0 : 1) * uvClamp(Uv.ball * 2 - 1, 0, 1), show = face > 0.02;
+    b.style.opacity = face.toFixed(2); b.classList.toggle("hot", Uv.hot === i || Uv.sector === i);
+    if (b.dataset.on !== String(show)) { b.dataset.on = show; b.style.pointerEvents = show ? "auto" : "none"; b.tabIndex = show ? 0 : -1; }
+    if (show) b.style.transform = `translate3d(${((((V[0] * d[0] + V[4] * d[1] + V[8] * d[2] + V[12]) * P[0]) / -ez + Uv.shift + 1) / 2 * W / r).toFixed(1)}px,${((1 - ((V[1] * d[0] + V[5] * d[1] + V[9] * d[2] + V[13]) * P[1]) / -ez - Uv.rise) / 2 * H / r).toFixed(1)}px,0) translate(-50%,-50%)`;
   });
   // Chart words: corner zones you can press, and what each direction means.
   if (Uv.zonesFor !== Uv.world) {
@@ -392,10 +472,11 @@ function uvPick(x, y, slack = 5) {
 }
 function uvHover() {
   const tip = uvEl("uvTip");
-  const x = Uv.at && !Uv.drag ? uvPick(...Uv.at) : null;
+  const x = Uv.at && !Uv.drag ? uvPick(...Uv.at) : null, hot = Uv.tagHot ?? (x && uvRound() ? x.sector : Uv.at && !Uv.drag ? uvGround(...Uv.at) : null);
+  if (hot !== Uv.hot) { Uv.hot = hot; if (!x) uvEl("uvCanvas").style.cursor = hot == null ? "" : "pointer"; }
   if (x !== Uv.hover) {
-    Uv.hover = x; uvEl("uvCanvas").style.cursor = x ? "pointer" : "";
-    if (x) tip.innerHTML = `<b>${esc(companyName(x.r))}</b><span>${uvWhy(x)}</span>`;
+    Uv.hover = x; uvEl("uvCanvas").style.cursor = x || hot != null ? "pointer" : "";
+    if (x) tip.innerHTML = `<b>${esc(companyName(x.r))}</b><span>${uvWhy(x)}</span><em>${esc(x.r.sector)}</em>`;
     tip.classList.toggle("on", !!x && x !== Uv.sel);
   }
   if (x) { const r = Uv.ratio; tip.style.transform = `translate3d(${(x.sx / r).toFixed(1)}px,${(x.sy / r - x.sr / r - 14).toFixed(1)}px,0) translate(-50%,-100%)`; }
@@ -418,12 +499,13 @@ function uvSelect(x) {
 }
 function uvHome(sector) {
   Object.assign(Uv.to, { tx: 0, ty: 0, tz: 0 });
-  if (sector != null && uvRound()) { uvFace(Uv.sectors[sector].dir, 2.55); return; }
-  Uv.to.dist = innerWidth > 820 ? (uvRound() ? 3.5 : 3.55) : uvRound() ? 3.5 : 3.1; Uv.to.pitch = uvRound() ? 0.25 : 0;
+  if (sector != null && uvRound()) { uvFace(Uv.sectors[sector].dir, innerWidth > 820 ? 2.9 : 2.6); return; }
+  Uv.to.dist = innerWidth > 820 ? (uvRound() ? 3.2 : 3.55) : uvRound() ? 2.8 : 3.1; Uv.to.pitch = uvRound() ? 0.25 : 0;
   if (!uvRound()) { const t = Math.PI * 2; Uv.to.yaw = Math.round(Uv.to.yaw / t) * t; }
 }
 function uvSector(i) {
   Uv.sector = Uv.sector === i ? null : i; Uv.sel = null;
+  if (Uv.sector != null && !fxCalm()) Uv.sectors[i].lit = 2.2;      // switches on with a flash, then settles
   fxSound("tab", "sectors"); uvDim(); uvHome(Uv.sector); uvCard(); uvSay();
 }
 function uvZone(id) {
@@ -449,7 +531,7 @@ function uvShockTo(driver, amount, quiet) {
 function uvFaceHit() {
   const d = [0, 0, 0];
   Uv.stars.forEach((x) => { const e = Math.abs(uvEffect(x.r) || 0); for (let k = 0; k < 3; k++) d[k] += x.dir[k] * e * e * x.size; });
-  if (Math.hypot(...d) > 0) { uvFace(d, 3.5); Uv.to.pitch = uvClamp(Uv.to.pitch, -0.9, 0.9); Uv.idle = -6; }
+  if (Math.hypot(...d) > 0) { uvFace(d, innerWidth > 820 ? 3.2 : 2.8); Uv.to.pitch = uvClamp(Uv.to.pitch, -0.9, 0.9); Uv.idle = -6; }
 }
 function uvOver(w) { Uv.over = w; fxSound("tab", "weights"); uvPaint(); uvPlace(); uvSay(); uvDock(); if (Uv.sel) uvCard(); }
 function uvZoom(f) { Uv.to.dist = uvClamp(Uv.to.dist * f, 1.32, 6.5); Uv.idle = 0; }
@@ -471,6 +553,14 @@ function uvWhy(x) {
   if (Uv.world === "value") return [f.fpe > 0 && `${f.fpe.toFixed(0)}× earnings`, f.rev_growth != null && `sales ${uvPc(f.rev_growth, 0)}`, f.op_margin != null && `${Math.round(f.op_margin * 100)}% margin`].filter(Boolean).join(" · ");
   return `${uvCol(r.returns["1Y"], 0)} in a year · swings ${Math.round(r.volatility * 100)}%`;
 }
+// The same, split for a list row: the figure that matters, then the reason.
+function uvBits(x) {
+  const r = x.r, f = r.f || {};
+  if (Uv.world === "today") { const o = uvOdd(r); return [uvCol(r.returns[Uv.over] || 0), `${Math.abs(o || 0).toFixed(1)}× its usual ${{ "1D": "day", "1W": "week", "1M": "month", "6M": "half-year", "1Y": "year" }[Uv.over]}`]; }
+  if (Uv.world === "whatif") return [uvCol(uvEffect(r) || 0), esc(r.sector)];
+  if (Uv.world === "value") return [f.fpe > 0 ? `${f.fpe.toFixed(0)}×` : "–", [f.rev_growth != null && `Sales ${uvPc(f.rev_growth, 0)}`, f.op_margin != null && `${Math.round(f.op_margin * 100)}% margin`].filter(Boolean).join(", ")];
+  return [uvCol(r.returns["1Y"], 0), `Swings ${Math.round(r.volatility * 100)}% a year`];
+}
 // The short list for what is on screen: [{ title, note, items }].
 function uvShort() {
   const S = Uv.stars.filter((x) => Uv.sector == null || x.sector === Uv.sector), uniq = (l, n) => { const ok = new Set(tdUnique(l.map((x) => x.r), n)); return l.filter((x) => ok.has(x.r)).slice(0, n); };
@@ -487,10 +577,10 @@ function uvShort() {
   const z = UV_ZONES[Uv.world].find((q) => q.id === Uv.zone[Uv.world]), l = Uv.stars.filter((x) => x[Uv.world] && (!z || z.is(x)));
   if (Uv.world === "value") {
     const far = (x) => Math.abs(x.cheap - 0.5) + Math.abs(x.grow - 0.5) + (x.prof ?? 0.5) * 0.6;
-    return [{ title: z ? z.name : "Furthest from average", note: "Deepest into this corner, profitable companies first.", items: uniq(l.filter((x) => x.r.f && x.r.f.fpe > 0).sort((a, b) => far(b) - far(a)), 7) }];
+    return [{ title: z ? z.name : "Furthest from average", note: "Price is shown as times next year's earnings. Profitable companies first.", items: uniq(l.filter((x) => x.r.f && x.r.f.fpe > 0).sort((a, b) => far(b) - far(a)), 7) }];
   }
   const far = (x) => Math.abs(x.vol - 0.5) + Math.min(1, Math.abs(x.ex));
-  return [{ title: z ? z.name : "Furthest from average", note: "Deepest into this corner of the chart.", items: uniq(l.sort((a, b) => far(b) - far(a)), 7) }];
+  return [{ title: z ? z.name : "Furthest from average", note: "Return over the past year, and how much the price swings.", items: uniq(l.sort((a, b) => far(b) - far(a)), 7) }];
 }
 // Headline and reading for each view, from the same numbers the points are drawn with.
 function uvFinding() {
@@ -503,10 +593,10 @@ function uvFinding() {
   if (Uv.world === "whatif") {
     const D = uvDriver(), K = UV_SHOCKS[Uv.driver], l = S.filter((x) => uvEffect(x.r) != null), up = l.filter((x) => uvEffect(x.r) > 0), dn = l.filter((x) => uvEffect(x.r) < 0), v = Uv.shock;
     const verb = `${v >= 0 ? "rise" : "fall"}${Uv.driver === "chips" ? "" : "s"}`, much = Uv.driver === "rates" ? `${Math.abs(v).toFixed(1)} points` : `${Math.abs(v)}%`;
-    const sec = Uv.sectors.map((q, i) => ({ n: q.name, l: l.filter((x) => x.sector === i) })).filter((q) => q.l.length >= 5).map((q) => ({ n: q.n, v: median(q.l.map((x) => uvEffect(x.r))) })).sort((a, b) => a.v - b.v);
+    const sec = Uv.sectors.map((q) => ({ n: q.name, v: q.val || 0 })).filter((q) => Math.abs(q.v) >= 0.0005).sort((a, b) => a.v - b.v);
     const th = ((Uv.news && Uv.news.themes) || []).find((t) => t.driver === Uv.driver), T = D && D.track;
     return { ask: "What if", head: v ? `If ${K.noun} ${verb} ${much}` : `Move the slider to shock ${K.noun}`,
-      text: !v ? "" : `${up.length} companies have tended to gain and ${dn.length} to lose${Uv.driver === "market" ? "" : ", beyond what the market does"}.${sec.length > 1 && sec[0].v < 0 ? ` Hardest hit: ${sec[0].n} (typically ${tdSigned(sec[0].v)}).` : ""}${sec.length > 1 && sec[sec.length - 1].v > 0 ? ` Most helped: ${sec[sec.length - 1].n} (${tdSigned(sec[sec.length - 1].v)}).` : ""}`,
+      text: !v ? "" : `${up.length} companies have tended to gain and ${dn.length} to lose${Uv.driver === "market" ? "" : ", beyond what the market does"}.${sec.length && sec[0].v < 0 ? ` Hardest hit: ${sec[0].n} (typically ${tdSigned(sec[0].v)}).` : ""}${sec.length && sec[sec.length - 1].v > 0 ? ` Most helped: ${sec[sec.length - 1].n} (${tdSigned(sec[sec.length - 1].v)}).` : ""}`,
       proof: T ? `How far to trust it: measured on one year and checked on the next, these links pointed the right way <b>${Math.round(T.right * 100)}%</b> of the time on the ${T.days} days ${K.noun} moved most.` : "From each stock's past year of daily moves with the index.",
       news: th };
   }
@@ -516,8 +606,8 @@ function uvFinding() {
     if (all.length < 50) return { ask: UV_WORLDS[Uv.world], head: "Waiting for the numbers", text: "This arrives with the next scheduled update." };
     const z = Z.find((q) => q.id === Uv.zone[Uv.world]), l = z ? all.filter(z.is) : all;
     const med = (g) => median(l.map((x) => g(x.r)).filter((v) => v != null));
-    return z ? { ask: Uv.world === "value" ? "What are you paying for growth?" : "Were you paid for the risk?", head: `${l.length} companies: ${z.name.toLowerCase()}`,
-      text: Uv.world === "value" ? `The typical one costs ${med((r) => r.f && r.f.fpe).toFixed(0)}× next year's earnings with sales ${tdSigned(med((r) => r.f && r.f.rev_growth))}. Largest: ${big(l)}.` : `The typical one returned ${tdSigned(med((r) => r.returns["1Y"]))} in a year. Largest: ${big(l)}.`, next: z.ask }
+    return z ? { ask: Uv.world === "value" ? "What are you paying for growth?" : "Were you paid for the risk?", head: z.name,
+      text: Uv.world === "value" ? `${l.length} companies. The typical one costs ${med((r) => r.f && r.f.fpe).toFixed(0)}× next year's earnings with sales ${tdSigned(med((r) => r.f && r.f.rev_growth))}. Largest: ${big(l)}.` : `${l.length} companies. The typical one returned ${tdSigned(med((r) => r.returns["1Y"]))} in a year. Largest: ${big(l)}.`, next: z.ask }
       : { ask: UV_WORLDS[Uv.world], head: "Pick a corner", text: "Each corner is a different kind of company, and a different question to ask about it." };
   }
   const w = Uv.over, br = (State.base.meta.benchmark_returns || {})[w], odd = S.filter((x) => Math.abs(uvOdd(x.r) || 0) >= 2).length;
@@ -529,7 +619,7 @@ function uvSay(quiet) {
   const f = uvFinding(), el = uvEl("uvSay"), N = Uv.news;
   const themes = f.themes ? `<div class="uv-themes"><p class="uv-k">In the news${N && N.at ? `, across ${N.outlets} outlets` : ""}</p>${!N ? '<p class="uv-how">Reading the headlines…</p>' : N.error || !N.themes.length ? `<p class="uv-how">${esc(N.error || "Nothing stands out right now.")}</p>` :
     N.themes.slice(0, 3).map((t) => { const D = t.driver && uvDriver(t.driver);
-      return `<div class="uv-theme"><b>${esc(t.title)}</b><p>${uvStory(t.top[0])}</p>${D ? `<button class="uv-go" data-shock="${t.driver}">${esc(D.name)} ${uvMove(D)}<span>. Who would it hit?</span></button>` : ""}</div>`; }).join("")}</div>` : "";
+      return `<div class="uv-theme"><b>${esc(t.title)}</b><p>${uvStory(t.top[0])}</p>${D ? `<button class="uv-go" data-shock="${t.driver}">${esc(D.name)} ${uvMove(D)}<span>. See who it hits</span></button>` : ""}</div>`; }).join("")}</div>` : "";
   el.innerHTML = `<p class="uv-ask">${f.ask}</p><h2>${esc(f.head)}</h2>${f.text ? `<p>${esc(f.text)}</p>` : ""}${f.next ? `<p class="uv-next"><b>Ask:</b> ${esc(f.next)}</p>` : ""}${f.proof ? `<p class="uv-how">${f.proof}</p>` : ""}` +
     (f.news ? `<div class="uv-themes"><p class="uv-k">In the news</p>${f.news.top.slice(0, 2).map((s) => `<div class="uv-theme"><p>${uvStory(s)}</p></div>`).join("")}</div>` : "") + themes +
     (f.sector ? `<button class="uv-pill" id="uvList">List these stocks</button><button class="uv-pill" id="uvAll">Back to all</button>` : "") + `<button class="uv-pill uv-openlist" id="uvOpenList">Short list</button>`;
@@ -542,7 +632,7 @@ function uvSay(quiet) {
 function uvPicks(quiet) {
   const el = uvEl("uvPicks"), gs = uvShort();
   el.innerHTML = `<button class="uv-x" aria-label="Close the list">✕</button>` + (gs.length ? gs.map((g) => `<h3>${esc(g.title)}</h3>${g.note ? `<p class="uv-how">${esc(g.note)}</p>` : ""}<ol>${g.items.map((x) => { const n = Uv.world === "today" && uvNamed(x.r.ticker);
-    return `<li><button data-pick="${esc(x.r.ticker)}"><b>${esc(x.r.ticker)}</b><span>${esc(companyName(x.r))}</span><em>${uvWhy(x)}</em></button>${n ? `<p>${uvStory(n)}</p>` : ""}</li>`; }).join("")}</ol>`).join("") : `<p class="uv-how">${Uv.world === "whatif" ? "Nothing to list. Move the slider." : "Nothing moved outside its normal range."}</p>`);
+    return `<li><button data-pick="${esc(x.r.ticker)}"><span>${esc(companyName(x.r))}</span><b>${uvBits(x)[0]}</b><em>${esc(x.r.ticker)} · ${uvBits(x)[1]}</em></button>${n ? `<p>${uvStory(n)}</p>` : ""}</li>`; }).join("")}</ol>`).join("") : `<p class="uv-how">${Uv.world === "whatif" ? "Nothing to list. Move the slider." : "Nothing moved outside its normal range."}</p>`);
   if (!quiet && !fxCalm()) { el.classList.remove("in"); void el.offsetWidth; el.classList.add("in"); }
   el.querySelector(".uv-x").onclick = () => el.classList.remove("open");
   el.querySelectorAll("[data-pick]").forEach((b) => {
@@ -553,7 +643,7 @@ function uvPicks(quiet) {
 }
 // What size, colour and place mean right now. Always on screen.
 function uvKey() {
-  const [lo, hi, place] = { today: ["Fell", "Rose", "Brighter means more unusual for that stock"], whatif: ["Tends to lose", "Tends to gain", "Dim means no clear link"], value: ["Less profitable", "More profitable", "Place shows price and growth"], risk: ["Behind SPY", "Ahead of SPY", "Place shows swings and the past year"] }[Uv.world];
+  const [lo, hi, place] = { today: ["Fell", "Rose", "Panes show each sector's typical move"], whatif: ["Tends to lose", "Tends to gain", "Dim means no clear link"], value: ["Less profitable", "More profitable", "Place shows price and growth"], risk: ["Behind SPY", "Ahead of SPY", "Place shows swings and the past year"] }[Uv.world];
   uvEl("uvKey").innerHTML = `<span><i class="d1"></i><i class="d2"></i><i class="d3"></i> Bigger company</span><span>${lo} <i class="bar"></i> ${hi}</span><span class="uv-place">${place}</span>`;
 }
 async function uvNews() {
@@ -619,7 +709,9 @@ function uvWire() {
     if (fingers.size) return;
     Uv.drag = false;
     if (e.timeStamp - lastT > 90) Uv.vx = Uv.vy = 0;          // held still before letting go
-    if (e.type === "pointerup" && moved < 7) { Uv.vx = Uv.vy = 0; const x = uvPick(...local(e), e.pointerType === "touch" ? 12 : 5); uvSelect(x === Uv.sel ? null : x); }
+    if (e.type === "pointerup" && moved < 7) { Uv.vx = Uv.vy = 0; const x = uvPick(...local(e), e.pointerType === "touch" ? 12 : 5); 
+      const s = x || Uv.sel ? null : uvGround(...local(e));
+      if (!x && !Uv.sel && (s != null || Uv.sector != null)) uvSector(s == null || s === Uv.sector ? Uv.sector : s); else uvSelect(x === Uv.sel ? null : x); }
   };
   cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
   cv.addEventListener("pointerleave", () => { Uv.at = null; });

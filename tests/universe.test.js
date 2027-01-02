@@ -25,3 +25,16 @@ test("height follows the return's sign and never runs away", () => {
   const [up, none, down, wild] = json("[uvLift(0.03, 0.03), uvLift(null, 0.03), uvLift(-0.03, 0.03), uvLift(50, 0.03)]");
   assert.ok(up > 0 && none === 0 && down === -up && wild <= 1);
 });
+
+test("every company stays inside its own sector's pane", () => {
+  const [wrong, close, names] = json(`(() => {
+    const want = [78, 75, 74, 59, 53, 38, 32, 31, 26, 22, 15], R = uvRegions(want), stars = [];
+    want.forEach((n, s) => R.pts.filter((_, i) => R.own[i] === s).forEach((p, j) => stars.push({ sector: s, size: j ? 0.02 : 0.09, dir: p.slice() })));
+    const spots = want.map((_, s) => uvNameSpot(s, R, 0.15, 0.08));
+    uvSettle(stars, R, spots);
+    return [stars.filter((x) => uvSectorAt(x.dir, R) !== x.sector).length, stars.filter((x) => uvInside(x.dir, x.sector, R)[0] < x.size).length, spots.filter((q, s) => uvSectorAt(uvNorm(q.dir), R) !== s).length];
+  })()`);
+  assert.equal(wrong, 0, "in another sector's pane");
+  assert.equal(close, 0, "touching a line");
+  assert.equal(names, 0, "a sector's name outside its own pane");
+});

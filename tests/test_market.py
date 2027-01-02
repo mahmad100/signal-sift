@@ -57,6 +57,27 @@ class Drivers(unittest.TestCase):
         self.assertGreater(meta[0]["track"]["right"], 0.95)
 
 
+class WhoItHappenedTo(unittest.TestCase):
+    """Headlines that hold two statements, or sound like news and aren't."""
+    def test_only_the_part_naming_the_company_counts(self):
+        for title, t, name, want in (
+            ("Salesforce (CRM) Shares Slid Even Though Sales Rose", "CRM", "Salesforce", "bad"),
+            ("Salesforce is down 21% in December while IBM rises", "CRM", "Salesforce", "bad"),
+            ("Salesforce is down 21% in December while IBM rises", "IBM", "IBM", "good"),
+            ("NetApp Stock Falls 1.80% as Raised FY2027 Guidance Meets Margin Risks", "NTAP", "NetApp", "bad"),
+            ("Disney and Lionsgate Gain as Netflix and Skydance Lose Ground in 2026", "SKYD", "Skydance", "bad"),
+            ("Kimberly-Clark stock: Connecticut PFAS class action dismissed", "KMB", "Kimberly-Clark", "good"),
+            ("CJ Opens A Store, Tapestry Stock Gains, TUK Visits Fall 9.4% and Loro Piana Renovates", "TPR", "Tapestry", "good"),
+            ("Kraft Heinz (KHC) Dropped, So What Is Behind The Fresh Attention?", "KHC", "Kraft Heinz", "bad"),
+            ("H&R Block Inc. stock underperforms Wednesday when compared to competitors", "XYZ", "Block, Inc.", None),
+            ("CRH stock gains new board director on January 1", "CRH", "CRH plc", None),
+            ("Blackstone Mortgage Trust (BXMT) Stock Down 4.4% Today", "BX", "Blackstone Inc.", None),
+            ("Lennar (LEN) Looks 49% Undervalued", "LEN", "Lennar", None),
+            ("Is Ciena Stock Outperforming the Dow?", "CIEN", "Ciena", None),
+        ):
+            self.assertEqual(news.read(title, t, name)["signal"], want, title)
+
+
 class Lenders(unittest.TestCase):
     def test_a_bank_is_still_a_bank_when_its_industry_is_missing(self):
         self.assertTrue(fundamentals.is_lender(None, {"net_interest_income": [95], "revenue": [182]}))

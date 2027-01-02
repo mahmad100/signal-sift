@@ -49,8 +49,9 @@ bottom matter, and why this is a tool for finding the question, not the answer.
   ticker and company, a sector checklist, and min/max for price and every return
   window (e.g. "1Y above +30%", "5Y below −20%"). Active filters are marked; the
   whole set persists across refreshes and is the basis for saved screens.
-- **The Universe**: the front page. Every company is a point of light in a 3D scene you can turn,
-  zoom and fly into, arranged to answer four questions, each ending in a short list with reasons:
+- **The Universe**: the front page. Every company is a point on a glass globe you can turn, zoom
+  and fly into, cut into one pane per sector and tinted by that sector's typical
+  move. It is arranged to answer four questions, each ending in a short list with reasons:
   - *Today*: what moved unusually *for that stock*, and what the news is about, counted by how
     many outlets are on each theme.
   - *What if*: move oil, interest rates, chip stocks or the whole market and see who has tended
@@ -118,9 +119,11 @@ bottom matter, and why this is a tool for finding the question, not the answer.
     you wrote it and how the stock and SPY have done since. Kept in your browser only.
 - **News that says when it isn't news**: headlines are split into those about the company and
   those that only mention it, with the sources listed. Good or bad is only marked when a
-  headline reports an event ("beat estimates", "analyst downgrade"). An earlier word-counting
-  version was right 31% of the time when checked by hand, so it was replaced. SEC filings are
-  listed beside it in plain words ("Executive or board change").
+  headline reports an event ("beat estimates", "analyst downgrade"). Headlines often hold
+  two statements ("Shares slid even though sales rose"), so only the part naming the company is
+  read. Checked by hand on 170 headlines the rules had never seen: right 86% of the time, and 69%
+  of real events found. (The first version, which counted words, was right 31% of the time.)
+  SEC filings are listed beside it in plain words ("Executive or board change").
 - **Sound and motion**: soft notes as you move around, made in the browser, with a mute button
   at the top. Animations switch off if your system asks for reduced motion.
 - **Bank measures for banks** — net interest income, loans, returns on assets and tangible
