@@ -174,7 +174,23 @@ class Routes(unittest.TestCase):
             for base in ("/company/", "/api/company/", "/api/detail/"):
                 self.assertEqual(c.get(base + bad).status_code, 404, base + bad)
         for ok in ("NVDA", "brk.b", "BF-B"):
-            self.assertEqual(c.get("/company/" + ok).status_code, 200, ok)
+            r = c.get("/company/" + ok)          # the old page's address opens it in the app
+            self.assertEqual((r.status_code, r.headers["Location"]), (302, "/#/company/" + ok.upper()))
+
+
+class Installable(unittest.TestCase):
+    def test_manifest_icons_exist(self):
+        c = app.test_client()
+        m = c.get("/manifest.webmanifest").get_json()
+        self.assertEqual((m["display"], m["start_url"]), ("standalone", "/"))
+        for icon in m["icons"]:
+            with c.get(icon["src"]) as r:
+                self.assertEqual((r.status_code, r.mimetype), (200, "image/png"))
+
+    def test_service_worker_is_versioned_and_not_cached(self):
+        r = app.test_client().get("/sw.js")
+        self.assertEqual((r.status_code, r.mimetype, r.headers["Cache-Control"]), (200, "text/javascript", "no-cache"))
+        self.assertNotIn(b"__VERSION__", r.data)
 
 
 if __name__ == "__main__":

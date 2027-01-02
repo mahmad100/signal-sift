@@ -49,19 +49,31 @@ bottom matter, and why this is a tool for finding the question, not the answer.
   ticker and company, a sector checklist, and min/max for price and every return
   window (e.g. "1Y above +30%", "5Y below −20%"). Active filters are marked; the
   whole set persists across refreshes and is the basis for saved screens.
-- **Today's read**: the front page. The market in one line, the biggest moves with context
-  (how unusual the move is for that stock, how far it is from its high), the strongest and
-  weakest sectors, and a few names from each ready-made screen. Every sentence comes from
-  the numbers by fixed rules.
+- **The Universe**: the front page. Every company is a point of light in a 3D scene you can turn,
+  zoom and fly into, arranged to answer four questions, each ending in a short list with reasons:
+  - *Today*: what moved unusually *for that stock*, and what the news is about, counted by how
+    many outlets are on each theme.
+  - *What if*: move oil, interest rates, chip stocks or the whole market and see who has tended
+    to gain and lose. Links come from a year of daily prices with the market's own move removed.
+    Each is checked on a year it wasn't measured on, and that score is shown next to the answer.
+  - *Value* and *Risk*: four named corners (such as "Cheap and growing" or "Calm winners"), each
+    with the question to ask next.
+
+  Plain WebGL2, no libraries; without it, every number is still on the other tabs.
+- **Today's read**: the market in one line, four vital signs (how many stocks
+  are in an uptrend, what the index costs per dollar of profit, how much rides on ten stocks,
+  how the typical stock is doing), a **map of all 503 stocks** sized by value and coloured by
+  return, the biggest moves with context, and the company results due in the next three weeks.
+  Every sentence comes from the numbers by fixed rules.
 - **Since your last visit**: how your watchlist moved and which stocks entered or left each
   screen since the last prices you saw. Remembered in your browser only; no account.
 - **Ready-made screens**: one click for "Big and going nowhere", "Dead money", "Stalled
-  winners", "Momentum leaders", "Far below their high" or "Steady climbers". Each is a set
+  winners", "Momentum leaders", "Far below their high", "Steady climbers", "Cheap for their growth", "Quality on sale" or "Cash generators". Each is a set
   of ordinary column filters, so you can click one and then adjust it; click it again to
   get your own filters back.
 - **Size & risk columns**: company size, 1-year return against SPY, distance from the
-  1-year high and yearly volatility ("Swings"). Switch between these and the full set of
-  return windows above the table.
+  1-year high and yearly volatility ("Swings"). Switch between these, valuation
+  measures and the full set of return windows above the table.
 - **Sector overview**: median return per GICS sector with a diverging bar chart
   and an up/down count per sector. Click a sector to filter the table to it.
 - **Index-weight visualizer** (Weights tab): each stock's and sector's
@@ -92,16 +104,31 @@ bottom matter, and why this is a tool for finding the question, not the answer.
   Themed to your palette. (It's an overlay in `index.html`, not a separate page.)
 - **Finds dead money**: filter, say, `1Y` below `+5%` while `5Y` is above `+80%`
   — a large-cap that went sideways while the index (and its own history) ran.
-- **Explains where to look**: click any row for the full pitchbook — recent **SEC
-  EDGAR** filings (10-K, 10-Q, 8-K, proxies, insider Form 4s), **analyst** price
-  targets, consensus rating, and upside-to-target.
+- **A decision page for every stock** (click any name):
+  - **Where it stands**: value, growth, profitability, momentum, steadiness and debt, each
+    ranked against the whole index with the sector's typical company marked.
+  - **Evidence for, evidence against, before you decide**: fixed checks on estimates, results
+    against estimates, price, cash flow, margins, debt, trend and short interest. Each one
+    shows its number. It never says buy or sell.
+  - **What the price needs**: choose the return you'd want and see how fast earnings would
+    have to grow to get it, next to the company's own record and what analysts expect.
+  - **How expectations are moving**: estimates now against 30 and 90 days ago, the last four
+    reports against estimates, rating changes and price targets.
+  - **Your notes**: why you'd own it and what would prove you wrong, with the price on the day
+    you wrote it and how the stock and SPY have done since. Kept in your browser only.
+- **News that says when it isn't news**: headlines are split into those about the company and
+  those that only mention it, with the sources listed. Good or bad is only marked when a
+  headline reports an event ("beat estimates", "analyst downgrade"). An earlier word-counting
+  version was right 31% of the time when checked by hand, so it was replaced. SEC filings are
+  listed beside it in plain words ("Executive or board change").
+- **Sound and motion**: soft notes as you move around, made in the browser, with a mute button
+  at the top. Animations switch off if your system asks for reduced motion.
 - **Bank measures for banks** — net interest income, loans, returns on assets and tangible
   equity, and price to tangible book replace gross margin, EBITDA and free cash flow.
 - **Charts you can read any way** — hover, tap or use the arrow keys for values; every chart
   describes itself to a screen reader.
-- **Pitchbook profile** — click any stock for a full visual detail view:
-  - A **5-year** price-vs-SPY trend chart, and trailing returns across all
-    eleven windows (**1D → 5Y**, in order) vs. the index.
+- **The numbers underneath**:
+  - Price against SPY over 1 month to 5 years, and trailing returns across all eleven windows.
   - **Fundamentals, charted**: revenue with **year-over-year growth marked on
     each bar**, margins (gross/operating/net lines), net income, free cash flow,
     diluted EPS, a **year-end P/E valuation-history** line, quarterly revenue &
@@ -110,15 +137,19 @@ bottom matter, and why this is a tool for finding the question, not the answer.
     median** and SPY, plus its rank within the sector (e.g. "#4 of 74").
   - Valuation & profitability metrics, an analyst price-target gauge +
     **number of analysts following**, and a buy → sell rating distribution.
-  - Business description, **recent news headlines with a bull/bear sentiment
-    tag**, SEC filings, and a few auto-written sentences on "what the numbers say".
+  - Business description and a few auto-written sentences on what the numbers say.
   - All charts are inline SVG (no libraries). Chrome (axes, gridlines, labels)
     follows the theme; data series use one fixed, colourblind-checked palette so
     a chart reads the same on every theme. Hover any bar or point for its value.
 
 ## Feels like an app
 
-- **Tabs** — *Individual stocks*, *Watchlist*, *Sectors*, *Weights*, and a *detail*
+- **Install it** — "Add to home screen" in the settings panel puts it on a phone or desktop as an
+  app. It opens without a connection, showing the last prices it saw.
+- **Glass you can adjust** — one slider takes every panel from clear to frosted, in all five
+  themes. Soft sounds and motion throughout; mute is one click, and your system's reduced-motion
+  setting is respected.
+- **Tabs** — *Universe*, *Today*, *Stocks*, *Watchlist*, *Sectors*, *Weights*, and a *detail*
   tab that opens when you click a name. Clicking a stock never loses your place or filters.
 - **Watchlist** — ★ any stock (from the list or its detail page) to track it in
   its own tab, in the same sort/filter-any-column table. The count shows in the
@@ -129,7 +160,7 @@ bottom matter, and why this is a tool for finding the question, not the answer.
 - **Local caching** — the screen and each company profile are cached in
   `localStorage`; reopening the app or a stock is instant. Once the cached screen
   is over an hour old the app re-checks in the background on load and adopts any
-  newer data, so scheduled refreshes reach you without a click. **↻ Refresh data**
+  newer data, so scheduled refreshes reach you without a click. **The refresh button**
   forces the issue and clears the caches.
 - **Database-style server caches** — each data type is stored on disk with its
   own lifetime, so fast-moving data expires quickly while slow-moving data
@@ -161,7 +192,7 @@ bottom matter, and why this is a tool for finding the question, not the answer.
 |---------------------|------------------------------------------|
 | Prices / history    | Yahoo Finance via `yfinance`             |
 | Market caps / weights | Yahoo Finance via `yfinance` (approx.) |
-| Analyst estimates   | Yahoo Finance via `yfinance`             |
+| Analyst estimates, index-wide fundamentals | Yahoo Finance via `yfinance`             |
 | Filings             | SEC EDGAR (`data.sec.gov`, public JSON)  |
 | S&P 500 membership  | `datasets/s-and-p-500-companies` (GitHub)|
 
@@ -209,7 +240,7 @@ Locally, `LIVE_SCREEN` is True so the screener pulls live as usual.
 picks up each new publish on its own: a browser whose cached screen has aged past
 an hour quietly re-checks on load and adopts anything newer.
 
-**↻ Refresh data** works on top of that. Locally it just pulls live. On Vercel it
+**The refresh button** works on top of that. Locally it just pulls live. On Vercel it
 can't (that's the 25s pull the precompute exists to avoid), so it does two things:
 serves the newest published screen immediately, then asks the same Action for an
 off-schedule pull and polls until that commit redeploys — a few minutes, with the
@@ -238,7 +269,7 @@ hand: **Actions tab → Precompute screen → Run workflow**.
 The app is deliberately kept out of search results: an `X-Robots-Tag: noindex,
 nofollow, noarchive, nosnippet` header on **every** response (set in one
 `after_request`, so it covers pages, the JSON API and static assets alike), plus a
-matching `noindex` meta tag on both templates for anything that reads markup instead
+matching `noindex` meta tag in the page for anything that reads markup instead
 of headers.
 
 `robots.txt` **allows** general crawling on purpose. Disallowing it would stop
@@ -249,7 +280,7 @@ exception and are refused by name, since they honour `Disallow` and ignore `noin
 
 ## Using the dashboard
 
-Every column of the *Individual stocks* and *Watchlist* tables is a button. Click a
+Every column of the *Stocks* and *Watchlist* tables is a button. Click a
 header for a popover that lets you:
 
 - **Sort** — ascending or descending on that column (A→Z for text, low→high for numbers).
@@ -266,7 +297,7 @@ filters are saved and restored on the next visit.
 Other bits:
 
 - Click a **sector** in the Sectors tab → opens *Individual stocks* filtered to it.
-- **↻ Refresh data** — newest prices. Locally a live Yahoo pull; on the deployed app it
+- **The refresh button** — newest prices. Locally a live Yahoo pull; on the deployed app it
   loads the latest published screen instantly, then runs an off-schedule precompute in the
   background (a few minutes).
 - Click a **row** → the full pitchbook (fundamentals, analyst targets, news, filings, and a
@@ -294,13 +325,18 @@ Signal Sift/
 │   ├── edgar.py            # ticker→CIK, recent filings + links
 │   ├── analysts.py         # price targets, ratings, estimates
 │   ├── marketcaps.py       # implied share counts → index weights (30-day cache)
-│   ├── news.py             # recent headlines + sentiment tag
+│   ├── news.py             # headlines: about this company? did something happen?
+│   ├── headlines.py        # live feeds: what the news is about, by theme
+│   ├── drivers.py          # how each stock has moved with oil, rates and chips
+│   ├── factors.py          # index-wide valuation, growth, debt, next results
 │   ├── fundamentals.py     # income / cash-flow / balance-sheet (30-day cache)
 │   ├── company.py          # full pitchbook profile (fundamentals + history + news)
 │   ├── cache.py            # TTL JSON cache under data/
 │   └── app.py              # Flask routes + API
-├── templates/{index.html, company.html}   # index.html opens with the intro splash overlay
-└── static/{styles.css, app.js, today.js, company.js}   # app.js = SPA, today.js = front page, company.js = shared profile renderer
+├── templates/index.html    # opens with the intro splash overlay
+└── static/                 # styles.css, app.js (the app), today.js (front page + map), company.js (stock page
+                            # + charts), brief.js (rankings, evidence, notes), fx.js (sound + motion),
+                            # universe.js (the 3D view), sw.js (offline support)
 ```
 
 ## Uptime check
@@ -313,7 +349,7 @@ hand with `python scripts/uptime.py [url]`.
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests   # returns, data guards, routes
-node --test tests/frontend.test.js tests/today.test.js     # profile rendering + escaping, front page rules
+node --test tests/*.test.js     # profile rendering + escaping, Today's read, the Universe's layout
 ```
 
 The `Tests` Action runs both on every push and pull request.
@@ -332,3 +368,9 @@ The `Tests` Action runs both on every push and pull request.
   line of its source.
 - **Nothing here is investment advice.** It's a research-idea generator, not a signal to
   trade — a way to find the question, not the answer.
+
+## Licence
+
+The code is under the [MIT licence](LICENSE). That covers the code only: prices, estimates,
+headlines and filings belong to their sources (Yahoo Finance, the publishers, the SEC) and
+come with their own terms. See [SECURITY.md](SECURITY.md) for privacy and reporting.

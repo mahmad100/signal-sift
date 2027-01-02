@@ -1,14 +1,15 @@
 """Full company profile for the pitchbook page: fundamentals, history, valuation."""
+import concurrent.futures as cf
 import math
 
 import pandas as pd
 import yfinance as yf
 
 import config
-from . import analysts, cache, edgar, fundamentals, news, prices
+from . import analysts, cache, edgar, factors, fundamentals, news, prices
 
 # Bump when the profile payload shape changes (e.g. long windows in returns).
-_SCHEMA = 8
+_SCHEMA = 10
 
 # A profile with pieces missing because a source failed is kept only this long, so
 # a bad minute at Yahoo or SEC can't blank a page for the rest of the day.
@@ -23,10 +24,11 @@ def _g(info, *keys):
     return None
 
 
-def _history_from(stock_s, bench_s, downsample=4):
+def _history_from(stock_s, bench_s, downsample=4, daily=260):
     """Normalize the two 5-year Series to 100 at a shared start, for the chart.
 
-    Downsamples (every Nth point) so ~5y of daily data stays chart-friendly.
+    Every Nth point, except the last year, which stays daily so the short ranges
+    of the chart have something to draw.
     """
     if stock_s.empty:
         return {"series": [], "benchmark": []}
@@ -43,7 +45,7 @@ def _history_from(stock_s, bench_s, downsample=4):
         pts = []
         items = list(s.items())
         for i, (ts, v) in enumerate(items):
-            if i % downsample and i != len(items) - 1:
+            if i % downsample and i < len(items) - daily:
                 continue
             d = ts.strftime("%Y-%m-%d") if hasattr(ts, "strftime") else str(ts)
             pts.append({"t": d, "c": round(float(v), 2),
@@ -102,7 +104,13 @@ def profile(ticker: str) -> dict:
     five_year = _five_year_series(ysym)
     spy_five = _five_year_series(bench)
     hist = _history_from(five_year, spy_five)
-    fund = fundamentals.get(ticker)
+    # Independent sources, so ask them all at once.
+    name = _g(info, "longName", "shortName") or ticker.upper()
+    with cf.ThreadPoolExecutor(max_workers=4) as ex:
+        jobs = [ex.submit(f, *a) for f, *a in (
+            (fundamentals.get, ticker), (analysts.expectations, ticker),
+            (edgar.recent_filings, ticker), (news.recent, ticker, name))]
+        fund, expect, filings, headlines = (j.result() for j in jobs)
 
     # Trailing returns over every window (incl. 1Y-5Y) from the 5-year series.
     rets = prices.trailing_returns(five_year) if not five_year.empty \
@@ -119,7 +127,7 @@ def profile(ticker: str) -> dict:
         "ticker": ticker.upper(),
         "kind": "bank" if fundamentals.is_lender(_g(info, "industry"), fund) else None,
         "identity": {
-            "name": _g(info, "longName", "shortName") or ticker.upper(),
+            "name": name,
             "sector": _g(info, "sector"),
             "industry": _g(info, "industry"),
             "website": _g(info, "website"),
@@ -165,9 +173,12 @@ def profile(ticker: str) -> dict:
         "history": hist,
         "fundamentals": fund,
         "pe_history": _pe_history(five_year, fund),
-        "analysts": analysts.expectations(ticker),
-        "filings": edgar.recent_filings(ticker),
-        "news": news.recent(ticker),
+        "factors": factors.from_info(info),
+        "balance": {"cash": _g(info, "totalCash"), "debt": _g(info, "totalDebt"),
+                    "current_ratio": _g(info, "currentRatio"), "fcf": _g(info, "freeCashflow")},
+        "analysts": expect,
+        "filings": filings,
+        "news": headlines,
     }
     result["analyst_count"] = result["analysts"].get("rating", {}).get("num_analysts")
     result = _finite(result)

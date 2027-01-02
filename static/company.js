@@ -1,5 +1,5 @@
 // Pitchbook profile renderer — inline SVG charts, theme-aware, no external deps.
-// Shared by the standalone /company page and the SPA detail tab.
+// brief.js adds the decision sections and wires up the controls.
 let C = { accent: "#4c9aff", up: "#3fb950", down: "#f85149", flat: "#d29922",
           muted: "#8b96a5", line: "#2a3140", panel: "#1c2230", text: "#e6edf3" };
 
@@ -107,14 +107,14 @@ function palette() {
   C = {
     accent: g("--accent", C.accent), up: g("--up", C.up), down: g("--down", C.down),
     flat: g("--flat", C.flat), muted: g("--muted", C.muted), line: g("--line", C.line),
-    panel: g("--panel2", C.panel), text: g("--text", C.text),
+    panel: g("--panel", C.panel), text: g("--text", C.text),
   };
   return C;
 }
 
 const fmtPct = (v, d = 1) =>
   v == null ? "—" : `${v >= 0 ? "+" : ""}${(v * 100).toFixed(d)}%`;
-const cls = (v) => v == null ? "na" : v > 0.02 ? "ret-up" : v < -0.02 ? "ret-down" : "ret-flat";
+const cls = (v) => v == null ? "na" : v > 0.0005 ? "ret-up" : v < -0.0005 ? "ret-down" : "na";
 const num = (v, d = 2) => v == null ? "—" : Number(v).toFixed(d);
 
 function money(v) {
@@ -134,88 +134,73 @@ const safeUrl = (u) => (/^https?:\/\//i.test(String(u ?? "").trim()) ? esc(Strin
 // What a ticker may look like. Mirrors _TICKER_RE in app.py.
 const TICKER_RE = /^[A-Z0-9][A-Z0-9.\-]{0,9}$/;
 
-async function boot() {
-  const ticker = document.getElementById("app").dataset.ticker;
-  let p;
-  try {
-    const res = await fetch("/api/company/" + encodeURIComponent(ticker));
-    p = await res.json();
-    if (!res.ok) throw new Error(p.error || "the server had a problem");
-  } catch (e) {
-    document.getElementById("pbBody").innerHTML = `<p class="na">Couldn't load ${esc(ticker)}: ${esc(e.message)}</p>`;
-    return;
-  }
-  document.getElementById("pbBody").innerHTML = buildProfileHTML(p);
-}
+const PxView = { range: "1Y" };        // the price chart's range, kept while moving between stocks
+const PX_RANGES = ["1M", "3M", "6M", "1Y", "3Y", "5Y"];
 
 function buildProfileHTML(p) {
   palette();
   const id = p.identity, mk = p.market, val = p.valuation, pr = p.profitability;
-  const dc = mk.day_change;
+  const row = brRow(p.ticker), bank = p.kind === "bank";
+  const sec = (key, title, body, note) => `<section class="psec" id="p-${key}"${key === "overview" ? "" : " hidden"}>${title ? `<h2>${title}</h2>` : ""}${note ? `<p class="secnote">${note}</p>` : ""}${body}</section>`;
 
-  let html = "";
-
-  // ---- Hero ----
-  html += `<header class="hero">
-    <div>
+  // ---- Name and price, with where the price sits in its year ----
+  const lo = mk.week52_low, hi = mk.week52_high, has = lo != null && hi != null && mk.price != null && hi > lo;
+  const at = has ? Math.max(0, Math.min(100, ((mk.price - lo) / (hi - lo)) * 100)) : 0, dc = mk.day_change;
+  let html = `<header class="hero">
+    <div class="hero-id">
       <div class="hero-tk">${esc(p.ticker)}</div>
-      <div class="hero-name">${esc(id.name)}</div>
+      <h1 class="hero-name">${esc(id.name)}</h1>
       <div class="chips">
-        ${id.sector ? `<span class="chip">${esc(id.sector)}</span>` : ""}
+        ${row ? `<span class="chip">${esc(row.sector)}</span>` : id.sector ? `<span class="chip">${esc(id.sector)}</span>` : ""}
         ${id.industry ? `<span class="chip">${esc(id.industry)}</span>` : ""}
         ${id.country ? `<span class="chip">${esc(id.city ? id.city + ", " : "")}${esc(id.country)}</span>` : ""}
-        ${id.website ? `<a class="chip link" href="${safeUrl(id.website)}" target="_blank" rel="noopener">${esc(id.website.replace(/^https?:\/\//, ""))} ↗</a>` : ""}
+        ${id.website ? `<a class="chip link" href="${safeUrl(id.website)}" target="_blank" rel="noopener">${esc(id.website.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""))} ↗</a>` : ""}
       </div>
     </div>
     <div class="hero-px">
       <div class="px">${mk.price != null ? "$" + num(mk.price) : "—"}</div>
-      <div class="${cls(dc)}">${fmtPct(dc, 2)} today</div>
+      <div class="hero-dc ${dc == null ? "na" : dc >= 0 ? "ret-up" : "ret-down"}">${dc == null ? "" : `${dc >= 0 ? "▲" : "▼"} ${fmtPct(dc, 2)} on the day`}</div>
+      ${has ? `<div class="range52" role="img" aria-label="52-week range: low $${num(lo)}, high $${num(hi)}, now ${at.toFixed(0)}% of the way up"><i style="left:${at.toFixed(1)}%"></i></div>
+      <div class="range52-l"><span>$${num(lo)}</span><span>52-week range</span><span>$${num(hi)}</span></div>` : ""}
     </div>
   </header>`;
 
-  // ---- KPI tiles ----
-  const range52 = (mk.week52_low != null && mk.week52_high != null && mk.price != null)
-    ? (mk.price - mk.week52_low) / (mk.week52_high - mk.week52_low) : null;
+  const secs = [["overview", "Overview"], ["expect", "Expectations"], ["news", "News"], ["returns", "Returns"], ["fin", "Financials"], ["about", "Business"], ["notes", "Your notes"]];
+  html += `<nav class="pagenav" aria-label="On this page">${secs.map(([k, l], i) => `<button data-to="p-${k}" aria-pressed="${!i}"${i ? "" : ' class="on"'}>${l}</button>`).join("")}</nav>`;
+
+  // ---- Key figures ----
   // Yahoo's dividendYield is already a percent (0.74 means 0.74%).
+  const f = (row && row.f) || p.factors || {};
   const tiles = [
     ["Market cap", money(mk.market_cap)],
     ["Trailing P/E", num(val.trailing_pe, 1)],
     ["Forward P/E", num(val.forward_pe, 1)],
     ["Div yield", mk.dividend_yield != null ? `${num(mk.dividend_yield, 2)}%` : "—"],
     ["Beta", num(mk.beta, 2)],
-    ["52-wk range", range52 != null ? `${(range52 * 100).toFixed(0)}%` : "—"],
-    ["Analysts", p.analyst_count != null ? p.analyst_count : "—"],
+    ["Sold short", f.short_float != null ? brPct(f.short_float, 1) : "—"],
+    ["Next results", f.next_report ? `${f.report_estimated ? "~" : ""}${brDate(f.next_report)}` : "—"],
   ];
-  html += `<div class="tiles">` + tiles.map(([k, v]) =>
-    `<div class="tile"><div class="tk-k">${k}</div><div class="tk-v">${v}</div></div>`).join("") + `</div>`;
-
-  // ---- Charts row ----
-  html += `<div class="grid2">
-    <div class="card wide"><h3>Price vs. S&amp;P 500 — 5-year trend (indexed to 100)</h3>
-      ${lineChart(p.history, p.ticker)}
-      <div class="legend"><span><i class="line" style="background:${C.accent}"></i>${esc(p.ticker)}</span><span><i class="line" style="background:${C.muted}"></i>SPY</span></div>
+  const ranges = PX_RANGES.map((k) => `<button data-v="${k}" class="${k === PxView.range ? "on" : ""}" aria-pressed="${k === PxView.range}">${k}</button>`).join("");
+  html += sec("overview", "", `<div class="tiles">${tiles.map(([k, v]) => `<div class="tile"><div class="tk-k">${k}</div><div class="tk-v">${v}</div></div>`).join("")}</div>
+    <div class="grid-main">
+      <div class="card pxcard"><div class="cardhead"><h3>Price against the S&amp;P 500</h3><div id="pxRange" class="seg" role="group" aria-label="Chart range">${ranges}</div></div>
+        <div id="pxChart">${priceChart(p.history, p.ticker, PxView.range)}</div></div>
+      ${brStands(p, row)}
     </div>
-    <div class="card"><h3>Trailing returns vs. SPY</h3>${returnBars(p.returns, p.excess)}</div>
-  </div>`;
+    ${brCaseHTML(brCase(p, row))}
+    ${brMoves(row)}
+    ${brPriceHTML(p, row)}`);
 
-  // ---- Peer comparison (SPA injects p._peers) ----
-  if (p._peers) html += peerSection(p._peers, p.returns, p.ticker);
+  html += sec("expect", "How expectations are moving", brExpectHTML(p));
+  html += sec("news", "What's happening", newsCard(p.news, p.filings, p.ticker));
+  html += sec("returns", "Returns", `<div class="grid2">
+    <div class="card"><h3>Against SPY, every window</h3>${returnBars(p.returns, p.excess)}</div>
+    ${p._peers ? peerSection(p._peers, p.returns, p.ticker) : ""}</div>`);
 
-  // ---- Thesis ----
-  html += `<div class="card thesis"><h3>What the numbers say</h3><ul class="why">` +
-    (p.why || []).map((w) => `<li>${esc(w)}</li>`).join("") + `</ul></div>`;
-
-  // ---- Business summary ----
-  if (id.summary) {
-    html += `<div class="card"><h3>Business</h3><p class="summary">${esc(id.summary)}</p>
-      ${id.employees ? `<div class="sub2">${id.employees.toLocaleString()} employees</div>` : ""}</div>`;
-  }
-
-  // ---- Valuation + profitability ----
   // Lending is a bank's business, so its interest and debt aren't "costs on the side":
   // gross margin, EV/EBITDA and free cash flow don't describe it. Show what does.
-  const bank = p.kind === "bank", times = (v, d) => (v == null ? "—" : num(v, d) + "x");
-  html += `<div class="grid2">
+  const times = (v, d) => (v == null ? "—" : num(v, d) + "x");
+  html += sec("fin", "Financials", `<div class="grid2">
     <div class="card"><h3>Valuation</h3>${kvRows([
       ["Trailing P/E", times(val.trailing_pe, 1)],
       ["Forward P/E", times(val.forward_pe, 1)],
@@ -231,67 +216,13 @@ function buildProfileHTML(p) {
       ["Return on equity", fmtPct(pr.roe)],
       ["Revenue growth", fmtPct(pr.revenue_growth)],
       ["Earnings growth", fmtPct(pr.earnings_growth)],
-    ], true)}</div>
-  </div>`;
+    ], true)}</div></div>${fundamentalsSection(p.fundamentals, p.pe_history, bank)}`);
 
-  // ---- Fundamentals ----
-  html += fundamentalsSection(p.fundamentals, p.pe_history, bank);
-
-  // ---- Analysts ----
-  const a = p.analysts || {}, t = a.targets || {}, rt = a.rating || {};
-  html += `<div class="grid2">
-    <div class="card"><h3>Analyst price target</h3>
-      ${targetGauge(t)}
-      ${kvRows([
-        ["Consensus", rt.key ? `${esc(rt.key)} (${esc(rt.num_analysts ?? "?")} analysts)` : "—"],
-        ["Mean target", t.mean != null ? "$" + num(t.mean) : "—"],
-        ["Upside to mean", t.upside_pct != null ? fmtPct(t.upside_pct) : "—"],
-      ])}
-    </div>
-    <div class="card"><h3>Rating distribution</h3>${ratingBar(a.recommendations)}</div>
-  </div>`;
-
-  // ---- News ----
-  html += newsCard(p.news);
-
-  // ---- Filings ----
-  const f = p.filings || {};
-  html += `<div class="card"><h3>Recent SEC filings</h3>`;
-  if (f.error) html += `<div class="na">${esc(f.error)}</div>`;
-  if (f.filings && f.filings.length) {
-    html += f.filings.map((x) =>
-      `<div class="filing"><span class="form">${esc(x.form)}</span>
-       <a href="${safeUrl(x.url)}" target="_blank" rel="noopener">${esc(x.description) || "View filing"}</a>
-       <span class="na">${esc(x.date)}</span></div>`).join("");
-  } else if (!f.error) html += `<div class="na">No recent notable filings.</div>`;
-  if (f.edgar_url) html += `<div style="margin-top:10px"><a class="ext" href="${safeUrl(f.edgar_url)}" target="_blank" rel="noopener">Full EDGAR history →</a></div>`;
-  html += `</div>`;
-
-  html += `<div class="disclaimer">Signal Sift is a research-idea generator, not investment advice. Data: Yahoo Finance &amp; SEC EDGAR.</div>`;
-
+  html += sec("about", "The business", `<div class="card">${id.summary ? `<p class="summary">${esc(id.summary)}</p>` : `<p class="na">No description available.</p>`}
+    ${id.employees ? `<div class="sub2">${id.employees.toLocaleString()} employees</div>` : ""}
+    ${(p.why || []).length ? `<h4>In short</h4><ul class="why">${p.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}</div>`);
+  html += sec("notes", "", brNotesHTML(p));
   return html;
-}
-
-function newsCard(news) {
-  news = news || { items: [], tally: {}, count: 0 };
-  const items = news.items || [];
-  const dot = { positive: "sent-pos", negative: "sent-neg", neutral: "sent-neu" };
-  const label = { positive: "▲", negative: "▼", neutral: "•" };
-  const ty = news.tally || {};
-  let head = `<div class="newsmix">
-    <span class="sent-pos">${ty.positive || 0} positive</span>
-    <span class="sent-neu">${ty.neutral || 0} neutral</span>
-    <span class="sent-neg">${ty.negative || 0} negative</span>
-    <span class="na">· ${news.count || 0} recent headlines</span></div>`;
-  if (!items.length)
-    return `<div class="card"><h3>In the news</h3><div class="na">${esc(news.error || "No recent headlines found.")}</div></div>`;
-  const rows = items.map((n) =>
-    `<div class="newsrow">
-       <span class="sentdot ${dot[n.sentiment]}" title="${n.sentiment}">${label[n.sentiment]}</span>
-       <a href="${safeUrl(n.url)}" target="_blank" rel="noopener">${esc(n.title)}</a>
-       <span class="na newsmeta">${esc(n.publisher)}${n.published ? " · " + esc(n.published) : ""}</span>
-     </div>`).join("");
-  return `<div class="card"><h3>In the news — how ${""}it's being mentioned</h3>${head}${rows}</div>`;
 }
 
 function kvRows(rows, colorize = false) {
@@ -303,37 +234,47 @@ function kvRows(rows, colorize = false) {
 }
 
 // ---------- SVG charts ----------
-function lineChart(hist, ticker) {
-  const s = (hist && hist.series) || [], b = (hist && hist.benchmark) || [];
-  if (s.length < 2) return `<div class="na">No price history.</div>`;
+// The stock and SPY over one range, both as % change since its first day.
+function priceChart(hist, ticker, range) {
+  const all = (hist && hist.series) || [], spy = (hist && hist.benchmark) || [];
+  if (all.length < 2) return `<div class="na">No price history.</div>`;
+  const days = range === "5Y" || !PX_RANGES.includes(range) ? 1e4 : winDays(range);
+  const from = new Date(Date.parse(all[all.length - 1].t) - days * 864e5).toISOString().slice(0, 10);
+  // Start from the last close on or before that day, as the returns table does.
+  let pts = all.slice(Math.max(0, all.findLastIndex((d) => d.t <= from)));
+  if (pts.length < 2) pts = all;
+  const spyAt = Object.fromEntries(spy.map((d) => [d.t, d.n])), base = pts[0].n, b0 = spyAt[pts[0].t];
+  const s = pts.map((d) => d.n / base - 1), b = pts.map((d) => (b0 && spyAt[d.t] != null ? spyAt[d.t] / b0 - 1 : null));
   const phone = window.innerWidth <= 600;
-  const W = phone ? 380 : 840, H = phone ? 220 : 300, padL = phone ? 8 : 34, padR = 46, padT = 16, padB = 26;
-  const all = s.map((d) => d.n).concat(b.map((d) => d.n));
-  let lo = Math.min(...all), hi = Math.max(...all);
-  const padY = (hi - lo) * 0.08 || 1; lo = Math.max(0, lo - padY); hi += padY;
-  const x = (i, arr) => padL + (i / (arr.length - 1)) * (W - padL - padR);
-  const y = (v) => H - padB - ((v - lo) / (hi - lo)) * (H - padT - padB);
-  const path = (arr) => arr.map((d, i) => `${i ? "L" : "M"}${x(i, arr).toFixed(1)},${y(d.n).toFixed(1)}`).join(" ");
-  const area = `${path(s)} L${x(s.length - 1, s).toFixed(1)},${y(lo).toFixed(1)} L${padL},${y(lo).toFixed(1)} Z`;
-  const first = s[0].t, last = s[s.length - 1].t;
-  const endS = s[s.length - 1].n, endB = b.length ? b[b.length - 1].n : null;
-  const tick = (v) => `<line x1="${padL}" y1="${y(v).toFixed(1)}" x2="${W - padR}" y2="${y(v).toFixed(1)}" stroke="${C.line}"/>`
-    + `<text x="${(W - padR + 6)}" y="${(y(v) + 3.5).toFixed(1)}" fill="${C.muted}" font-size="11">${v.toFixed(0)}</text>`;
-  const spyAt = Object.fromEntries(b.map((d) => [d.t, d.n])), name = ticker || "This stock";
-  const tips = { n: [name, "SPY"], c: [C.accent, C.muted], p: s.map((d, i) =>
-    [+x(i, s).toFixed(1), d.t, d.n.toFixed(0), spyAt[d.t] == null ? null : spyAt[d.t].toFixed(0)]) };
-  const attrs = chartAttrs(`${name} price against SPY, ${first} to ${last}, both starting at 100`, tips,
-    `${name} ends at ${endS.toFixed(0)}${endB != null ? ` and SPY at ${endB.toFixed(0)}` : ""}`);
-  return `<svg viewBox="0 0 ${W} ${H}" class="chart" ${attrs}>
-    ${tick(hi)}${tick((hi + lo) / 2)}${tick(lo)}
-    <line x1="${padL}" y1="${y(100).toFixed(1)}" x2="${W - padR}" y2="${y(100).toFixed(1)}" stroke="${C.muted}" opacity="0.5"/>
-    <path d="${area}" fill="${C.accent}" opacity="0.10"/>
-    <path d="${path(b)}" fill="none" stroke="${C.muted}" stroke-width="1.5" stroke-linejoin="round"/>
-    <path d="${path(s)}" fill="none" stroke="${C.accent}" stroke-width="${MARK.line}" stroke-linejoin="round" stroke-linecap="round"/>
-    <circle cx="${x(s.length - 1, s).toFixed(1)}" cy="${y(endS).toFixed(1)}" r="${MARK.dot}" fill="${C.accent}" stroke="${C.panel}" stroke-width="${MARK.ring}"/>
-    ${endB != null ? `<circle cx="${x(b.length - 1, b).toFixed(1)}" cy="${y(endB).toFixed(1)}" r="${MARK.dot}" fill="${C.muted}" stroke="${C.panel}" stroke-width="${MARK.ring}"/>` : ""}
-    <text x="${padL}" y="${(H - 8)}" fill="${C.muted}" font-size="11">${first}</text>
-    <text x="${W - padR}" y="${(H - 8)}" fill="${C.muted}" font-size="11" text-anchor="end">${last}</text>
+  const W = phone ? 380 : 840, H = phone ? 240 : 360, padL = 6, padR = phone ? 50 : 62, padT = 18, padB = 28;
+  const vals = s.concat(b.filter((v) => v != null));
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = (hi - lo) * 0.08 || 0.01; lo -= pad; hi += pad;
+  const x = (i) => padL + (i / (pts.length - 1)) * (W - padL - padR), y = (v) => H - padB - ((v - lo) / (hi - lo)) * (H - padT - padB);
+  const path = (arr) => arr.map((v, i) => (v == null ? "" : `${x(i).toFixed(1)},${y(v).toFixed(1)}`)).filter(Boolean).map((q, i) => (i ? "L" : "M") + q).join(" ");
+  const raw = (hi - lo) / 4, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((m) => m >= raw);
+  let grid = "";
+  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+    const zero = Math.abs(v) < step / 1e3;
+    grid += `<line x1="${padL}" y1="${y(v).toFixed(1)}" x2="${W - padR}" y2="${y(v).toFixed(1)}" stroke="${zero ? C.muted : C.line}"${zero ? ' stroke-dasharray="2 4"' : ""}/>`
+      + `<text x="${W - padR + 8}" y="${(y(v) + 4).toFixed(1)}" fill="${C.muted}" font-size="11.5">${zero ? "0%" : fmtPct(v, step < 0.01 ? 1 : 0)}</text>`;
+  }
+  const endS = s[s.length - 1], endB = b[b.length - 1], name = ticker || "This stock", long = days > 400;
+  const label = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-US", { timeZone: "UTC", month: "short", ...(long ? { year: "numeric" } : { day: "numeric" }) });
+  const ticks = (phone ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map((f) => Math.round(f * (pts.length - 1))).map((i, k, a) =>
+    `<text x="${x(i).toFixed(1)}" y="${H - 8}" fill="${C.muted}" font-size="11.5" text-anchor="${k === 0 ? "start" : k === a.length - 1 ? "end" : "middle"}">${label(pts[i].t)}</text>`).join("");
+  const tips = { n: [name, "SPY"], c: [C.accent, C.muted], p: pts.map((d, i) => [+x(i).toFixed(1), d.t, fmtPct(s[i]), b[i] == null ? null : fmtPct(b[i])]) };
+  const sum = `${name} ${fmtPct(endS)}${endB == null ? "" : ` and SPY ${fmtPct(endB)}`}`;
+  const floor = y(Math.max(lo, Math.min(hi, 0))).toFixed(1);
+  return `<div class="pxsum"><span><i style="background:${C.accent}"></i>${esc(name)} <b class="${endS >= 0 ? "ret-up" : "ret-down"}">${fmtPct(endS)}</b></span>${endB == null ? "" :
+      `<span><i style="background:${C.muted}"></i>SPY <b>${fmtPct(endB)}</b></span><span class="na">${Math.abs((endS - endB) * 100).toFixed(1)} points ${endS >= endB ? "ahead" : "behind"}</span>`}</div>
+  <svg viewBox="0 0 ${W} ${H}" class="chart" ${chartAttrs(`${name} price change against SPY, ${pts[0].t} to ${pts[pts.length - 1].t}`, tips, sum)}>
+    <defs><linearGradient id="pxg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${C.accent}" stop-opacity=".28"/><stop offset="1" stop-color="${C.accent}" stop-opacity="0"/></linearGradient></defs>
+    ${grid}${ticks}
+    <path class="wash" d="${path(s)} L${x(pts.length - 1).toFixed(1)},${floor} L${padL},${floor} Z" fill="url(#pxg)"/>
+    <path class="ln" pathLength="1" d="${path(b)}" fill="none" stroke="${C.muted}" stroke-width="1.6" stroke-linejoin="round"/>
+    <path class="ln" pathLength="1" d="${path(s)}" fill="none" stroke="${C.accent}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle class="end" cx="${x(pts.length - 1).toFixed(1)}" cy="${y(endS).toFixed(1)}" r="4.5" fill="${C.accent}" stroke="${C.panel}" stroke-width="2"/>
   </svg>`;
 }
 
@@ -377,7 +318,7 @@ function returnBars(rets, excess) {
     const cx = padX + slot * i + slot / 2;
     const r = rets[w], bv = bench[w];
     if (r != null) {
-      const col = r > 0.02 ? C.up : r < -0.02 ? C.down : C.flat;
+      const col = r >= 0 ? C.up : C.down;
       const { x, w: bw } = barBox(cx, slot, 0.62);
       svg += `<path d="${barPath(x, bw, y(r), y0, 3)}" fill="${col}" class="mk"/>`;
       if (w === hiW || w === loW) {
@@ -477,7 +418,7 @@ function fundamentalsSection(fu, pe, bank) {
   const mBn = (v) => (v == null ? "—" : money(v));
   const q = fu.quarterly || { labels: [] };
 
-  let html = `<h2 class="secdiv">Fundamentals — ${yr[0]}–${yr[yr.length - 1]}</h2>`;
+  let html = "";
 
   if (bank) html += `<p class="banknote">This is a lender, so it's shown with bank measures: interest earned after paying depositors, ` +
     `loans, and returns on assets and tangible equity. Gross margin, EBITDA and free cash flow don't describe a bank.</p>`;
@@ -514,7 +455,7 @@ function fundamentalsSection(fu, pe, bank) {
     html += `<div class="card"><h3>Quarterly revenue &amp; net income</h3>${groupedBars(q.labels, [
       { name: "Revenue", values: q.revenue, color: SERIES[0] },
       { name: "Net income", values: q.net_income, color: SERIES[2] },
-    ], money, "Quarterly revenue and net income")}</div>`;
+    ], money, "Quarterly revenue and net income", window.innerWidth > 820)}</div>`;
   }
 
   // Database-style statement table.
@@ -601,13 +542,13 @@ function barChart(labels, values, opts = {}) {
   return svg;
 }
 
-function groupedBars(labels, series, fmt, title) {
+function groupedBars(labels, series, fmt, title, wide) {
   const all = series.flatMap((s) => s.values || []);
   const b = _bounds(all);
   if (!b) return `<div class="na">No data.</div>`;
-  const W = 440, H = 232, padT = 22, padB = 28, padX = 12;
+  const W = wide ? 920 : 440, H = 232, padT = 22, padB = 28, padX = 12;
   const n = labels.length, k = series.length, slot = (W - 2 * padX) / n;
-  const bw = Math.min((slot * 0.78) / k, 18);
+  const bw = Math.min((slot * 0.78) / k, wide ? 34 : 18);
   const y = (v) => padT + (1 - (v - b.lo) / (b.hi - b.lo)) * (H - padT - padB);
   const y0 = y(0);
   const tips = { n: series.map((s) => s.name), c: series.map((s) => s.color), p: labels.map((lab, i) =>
@@ -669,7 +610,7 @@ function _lines(labels, series, { fmt, raw, area, title } = {}) {
   }
   series.forEach((s) => {
     const pts = (s.values || []).map((v, i) => (v == null ? null : `${x(i).toFixed(1)},${y(v).toFixed(1)}`)).filter(Boolean);
-    if (pts.length) svg += `<polyline points="${pts.join(" ")}" fill="none" stroke="${s.color}" stroke-width="${MARK.line}" stroke-linejoin="round" stroke-linecap="round"/>`;
+    if (pts.length) svg += `<polyline class="ln" pathLength="1" points="${pts.join(" ")}" fill="none" stroke="${s.color}" stroke-width="${MARK.line}" stroke-linejoin="round" stroke-linecap="round"/>`;
     // Surface-coloured ring keeps two markers legible where the lines cross.
     (s.values || []).forEach((v, i) => {
       if (v == null) return;
@@ -712,10 +653,6 @@ function peerSection(peers, stockReturns, ticker) {
     { name: `${peers.sector} median`, values: wins.map((w) => peers.median[w]), color: SERIES[1] },
     { name: "SPY", values: wins.map((w) => (peers.spy || {})[w]), color: C.muted },
   ], (v) => fmtPct(v), `Returns against the ${peers.sector} median and SPY`);
-  return `<div class="card"><h3>Peers — vs ${esc(peers.sector)} sector</h3>
+  return `<div class="card"><h3>Against its sector</h3>
     <div class="sub2" style="margin:0 0 10px">${rankTxt}</div>${chart}</div>`;
 }
-
-// Only auto-boot on the standalone pitchbook page; the SPA calls
-// buildProfileHTML() directly and reuses the chart helpers above.
-if (document.body.classList.contains("pb")) boot();

@@ -83,7 +83,7 @@ class FailuresAreNotData(FreshCache):
 
     def test_sources_do_not_cache_errors(self):
         boom = mock.Mock(side_effect=RuntimeError("429"))
-        with mock.patch.object(fundamentals.yf, "Ticker", boom), mock.patch.object(news.yf, "Ticker", boom), \
+        with mock.patch.object(fundamentals.yf, "Ticker", boom), mock.patch("signalsift.headlines.fetch", return_value=[]), \
              mock.patch.object(analysts.yf, "Ticker", boom):
             self.assertTrue(fundamentals.get("T")["error"])
             self.assertTrue(news.recent("T")["error"])

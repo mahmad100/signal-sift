@@ -14,7 +14,7 @@ function load() {
     localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); }, removeItem: (k) => { delete store[k]; } },
   });
   const src = (f) => fs.readFileSync(path.join(__dirname, "../static", f), "utf8");
-  ["company.js", "today.js"].forEach((f) => vm.runInContext(src(f), ctx));
+  ["fx.js", "company.js", "brief.js", "today.js", "universe.js"].forEach((f) => vm.runInContext(src(f), ctx));
   vm.runInContext(src("app.js").replace(/\nboot\(\);\s*$/, "\n"), ctx);
   return (code) => vm.runInContext(code, ctx);
 }
@@ -78,4 +78,18 @@ test("one line per company, and unusual moves are called out", () => {
   assert.deepEqual(json(run, "tdMovers('1D').up.map((r) => r.ticker)"), ["GOOGL", "BBB"]);
   assert.equal(run("tdWhy(State.base.rows[2], '1D')"), "about 3 times its usual day, at its highest close in a year");
   assert.equal(run("tdWhy(State.base.rows[3], '1D')"), "30% below its 1-year high");
+});
+
+test("map: areas follow size and fill the box", () => {
+  const run = load(), t = json(run, 'tdSquarify([6, 6, 4, 3, 2, 2, 1].map((v) => ({ v })), 0, 0, 600, 400)');
+  assert.equal(t.length, 7);
+  t.forEach((r) => assert.ok(Math.abs(r.w * r.h - r.v * 10000) < 1e-6 && r.x >= 0 && r.y >= 0 && r.x + r.w <= 600.001 && r.y + r.h <= 400.001));
+});
+
+test("upcoming results: yours first, only the next three weeks", () => {
+  const run = load(), f = (d) => ({ f: { next_report: d } });
+  show(run, "2026-12-31", [row("BIG", 1, {}, { ...f("2027-01-15"), market_cap: 9e12 }), row("MINE", 1, {}, f("2027-01-20")), row("LATER", 1, {}, f("2027-03-01")), row("PAST", 1, {}, f("2026-12-01"))]);
+  run('State.watchlist = new Set(["MINE"])');
+  assert.deepEqual(json(run, 'tdUpcoming("2027-01-02", 1).list.map((x) => x.r.ticker)'), ["MINE"]);
+  assert.deepEqual(json(run, 'tdUpcoming("2027-01-02").list.map((x) => x.r.ticker)'), ["BIG", "MINE"]);
 });

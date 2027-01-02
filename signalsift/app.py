@@ -4,10 +4,11 @@ import math
 import os
 import re
 
+from flask import redirect
 from flask import Flask, Response, abort, jsonify, render_template, request
 
 import config
-from . import analysts, cache, company, edgar, ghactions, screener
+from . import analysts, cache, company, edgar, ghactions, headlines, screener
 
 app = Flask(
     __name__,
@@ -103,6 +104,32 @@ def robots():
     return Response(_ROBOTS, mimetype="text/plain")
 
 
+@app.route("/manifest.webmanifest")
+def manifest():
+    """What a phone needs to put the site on its home screen as an app."""
+    v = _asset_version()
+    icon = lambda size, purpose: {"src": f"/static/icon-{size}.png?v={v}", "sizes": f"{size}x{size}", "type": "image/png", "purpose": purpose}
+    resp = jsonify({
+        "id": "/", "name": "Signal Sift", "short_name": "Signal Sift", "start_url": "/", "scope": "/",
+        "description": "The S&P 500 as a universe you can fly through.",
+        "display": "standalone", "background_color": "#0b0e14", "theme_color": "#0b0e14",
+        "icons": [icon(192, "any"), icon(512, "any"), icon(512, "maskable")],
+    })
+    resp.mimetype = "application/manifest+json"
+    return resp
+
+
+@app.route("/sw.js")
+def service_worker():
+    """Served from the root so it may cover the whole site. Its text changes with each
+    deploy, which is what makes browsers drop the previous deploy's files."""
+    with open(os.path.join(app.static_folder, "sw.js"), encoding="utf-8") as fh:
+        body = fh.read().replace("__VERSION__", str(_asset_version()))
+    resp = Response(body, mimetype="text/javascript")
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
 @app.route("/")
 def index():
     # index.html opens with the intro splash overlay (plays on every load), then
@@ -168,6 +195,7 @@ def api_screen():
         "windows": payload["windows"],
         "benchmark": payload["benchmark"],
         "benchmark_returns": payload["benchmark_returns"],
+        "drivers": payload.get("drivers") or [],
         "stall_ceiling": ceil,
         "over": over,
         "universe_size": payload["universe_size"],
@@ -187,6 +215,17 @@ def api_history():
     if not hist:
         return jsonify({"error": "No price history published yet."}), 404
     return jsonify(hist)
+
+
+@app.route("/api/now")
+def api_now():
+    """What the news is about, by theme (see headlines.py). Shared for ten minutes."""
+    rows = screener.run_screen().get("rows", [])
+    out = headlines.now([(r["ticker"], r["name"]) for r in rows])
+    resp = jsonify(out)
+    if not out.get("error"):
+        resp.headers["Cache-Control"] = "public, max-age=60, s-maxage=600, stale-while-revalidate=1800"
+    return resp
 
 
 @app.route("/api/sectors")
@@ -248,7 +287,8 @@ def api_detail(ticker):
 
 @app.route("/company/<ticker>")
 def company_page(ticker):
-    return render_template("company.html", ticker=_clean_ticker(ticker))
+    # One stock page, inside the app. This address keeps old links working.
+    return redirect("/#/company/" + _clean_ticker(ticker))
 
 
 @app.route("/api/company/<ticker>")

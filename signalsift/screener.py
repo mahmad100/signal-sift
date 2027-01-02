@@ -6,7 +6,7 @@ import os
 import pandas as pd
 
 import config
-from . import cache, marketcaps, prices, universe
+from . import cache, drivers, factors, marketcaps, prices, universe
 
 _CACHE_KEY = "screen_latest"
 _HISTORY_KEY = "history_latest"
@@ -153,6 +153,26 @@ def _live_screen():
         s = shares_map.get(r["ticker"])
         r["market_cap"] = int(round(s * r["price"])) if s and r["price"] else None
 
+    # Fundamentals to rank names against each other. Extra columns, never a blocker.
+    try:
+        old = {r["ticker"]: r["f"] for r in (_load_precomputed() or {}).get("rows", []) if r.get("f")}
+        got = factors.get_all([r["ticker"] for r in rows], old)
+    except Exception as exc:  # noqa: BLE001
+        print(f"factors failed: {exc}")
+        got = {}
+    for r in rows:
+        r["f"] = got.get(r["ticker"])
+
+    # What moves each name besides the market. Also extra, also never a blocker.
+    moved_by = []
+    try:
+        dc = prices.download_closes(drivers.SYMBOLS, lookback_days=900)
+        moved_by, links = drivers.measure(closes, dc, [r["ticker"] for r in rows], config.BENCHMARK)
+        for r in rows:
+            r["s"] = links.get(r["ticker"]) or {}
+    except Exception as exc:  # noqa: BLE001
+        print(f"drivers failed: {exc}")
+
     generated_at = dt.datetime.now().isoformat(timespec="seconds")
     try:
         hist = _history_payload(closes, [r["ticker"] for r in rows], generated_at)
@@ -168,6 +188,7 @@ def _live_screen():
         "stall_ceiling": config.DEFAULT_STALL_CEILING,
         "benchmark": config.BENCHMARK,
         "benchmark_returns": bench,
+        "drivers": moved_by,
         "universe_size": len(tickers),
         "evaluated": len(rows),
         "rows": rows,

@@ -7,7 +7,7 @@ let WINDOWS = ["1D", "1W", "1M", "3M", "6M", "9M", "1Y", "2Y", "3Y", "4Y", "5Y"]
 
 // Bump when the cached payload shape changes; stale local caches self-purge.
 // Keep in step with the server schema stamps in company.py / fundamentals.py.
-const APP_SCHEMA = "10";
+const APP_SCHEMA = "12";
 function purgeStaleCaches() {
   if (localStorage.getItem("ss-schema") === APP_SCHEMA) return;
   // Drop data caches + the retired filter-bar keys; keep theme + the new ss-table.
@@ -46,7 +46,7 @@ function setNotice(html, hideAfterMs) {
 
 function pct(v, d = 1) {
   if (v == null) return '<span class="na">—</span>';
-  const c = v > 0.02 ? "ret-up" : v < -0.02 ? "ret-down" : "ret-flat";
+  const c = v > 0.0005 ? "ret-up" : v < -0.0005 ? "ret-down" : "na";
   return `<span class="${c}">${v >= 0 ? "+" : ""}${(v * 100).toFixed(d)}%</span>`;
 }
 function fmtAge(sec) {
@@ -69,9 +69,11 @@ const State = {
   wtSecView: "bars",          // Weights view: sector card 'bars' | 'lines'
   wtCmpView: "chart",         // Weights view: basket card 'chart' | 'table'
   wtCompare: [null, null, null], // Weights view: ready-made baskets overlaid, by colour slot
-  active: "today",
+  active: "universe",
+  shown: "universe",            // the same, plus the ticker on a stock page
+  scrolls: {},                // tab -> how far down it was when a stock was opened
   todayOver: "1D",            // Today's read: movers and sectors over '1D' | '1W'
-  cols: "returns",            // stock tables: which columns show, 'returns' | 'risk'
+  cols: "returns",            // stock tables: which columns show, 'returns' | 'risk' | 'value'
   cursor: -1,                 // keyboard row cursor in stocks/watchlist tables
   detailTicker: null,
   detailCache: {},            // ticker -> profile (also mirrored to localStorage)
@@ -170,7 +172,7 @@ function loadTable() {
   try {
     const t = JSON.parse(localStorage.getItem("ss-table")) || {};
     if (t.stx) { STX.sort = t.stx.sort || STX.sort; STX.filters = t.stx.filters || {}; }
-    State.cols = t.cols === "risk" ? "risk" : "returns";
+    State.cols = ["risk", "value"].includes(t.cols) ? t.cols : "returns";
     if (t.wl)  { WL.sort  = t.wl.sort  || WL.sort;  WL.filters  = t.wl.filters  || {}; }
   } catch (e) {}
 }
@@ -196,6 +198,7 @@ async function fetchBase(force = false) {
       windows: data.windows,
       benchmark: data.benchmark,
       benchmark_returns: data.benchmark_returns,
+      drivers: data.drivers || [],
       universe_size: data.universe_size,
       evaluated: data.evaluated,
       sectors: data.sectors,
@@ -252,8 +255,19 @@ function tableCols() {
     { key: "volatility", label: "Swings", kind: "pct", num: true, view: "risk", get: (r) => r.volatility,
       tip: "Yearly volatility: how much the price typically moves around. Around 15-25% is calm for a stock, above 40% is wild",
       cell: (r) => `<td class="num">${plainPct(r.volatility)}</td>` },
+    ...FACTOR_COLS.map(([key, label, kind, tip]) => ({ key, label, kind, tip, num: true, view: "value", get: (r) => (r.f ? r.f[key] : null),
+      cell: (r) => { const v = r.f ? r.f[key] : null; return `<td class="num">${v == null ? '<span class="na">—</span>' : kind === "mult" ? v.toFixed(1) + "x" : plainPct(v)}</td>`; } })),
   ];
 }
+// From the whole-index fundamentals the data job collects (each row's `f`).
+const FACTOR_COLS = [
+  ["fpe", "Fwd P/E", "mult", "Price divided by next year's expected earnings. Lower is cheaper"],
+  ["eps_growth", "EPS next yr", "pct", "How much analysts expect earnings per share to grow next year"],
+  ["rev_growth", "Sales growth", "pct", "Latest quarter's sales against the same quarter a year earlier"],
+  ["roe", "ROE", "pct", "Return on equity: a year's profit for each dollar shareholders have in the company"],
+  ["fcf_yield", "FCF yield", "pct", "Free cash flow as a share of what the company costs. Not meaningful for banks"],
+  ["debt_equity", "Debt/equity", "mult", "Debt divided by shareholders' equity"],
+];
 // The table shows one set of columns at a time so it fits the page. Filters and
 // sorting still work on columns that aren't showing.
 const RISK_WINDOWS = ["1M", "1Y", "5Y"];   // returns that stay in the Size & risk view
@@ -291,6 +305,12 @@ const SCREENS = [
     cols: "risk", sort: { key: "size", dir: "desc" }, filters: { off_high: { max: -0.3 } } },
   { id: "steady", label: "Steady climbers", note: "Up over 10% this year and 50% in five, without big swings (under 22% a year).", needs: "volatility",
     cols: "risk", sort: { key: "5Y", dir: "desc" }, filters: { volatility: { max: 0.22 }, "1Y": { min: 0.1 }, "5Y": { min: 0.5 } } },
+  { id: "garp", label: "Cheap for their growth", note: "Under 15 times next year's earnings, with sales up over 5% and earnings expected to grow over 12%.", needs: "f",
+    cols: "value", sort: { key: "size", dir: "desc" }, filters: { fpe: { max: 15 }, eps_growth: { min: 0.12 }, rev_growth: { min: 0.05 } } },
+  { id: "quality", label: "Quality on sale", note: "Return on equity over 20% and debt below equity, yet at least 20% under the 1-year high.", needs: "f",
+    cols: "value", sort: { key: "size", dir: "desc" }, filters: { roe: { min: 0.2 }, debt_equity: { max: 1 }, off_high: { max: -0.2 } } },
+  { id: "cash", label: "Cash generators", note: "Free cash flow worth 7% to 25% of the company's price, with sales still growing. Above that it's usually a one-off.", needs: "f",
+    cols: "value", sort: { key: "fcf_yield", dir: "desc" }, filters: { fcf_yield: { min: 0.07, max: 0.25 }, rev_growth: { min: 0 } } },
 ];
 const hasField = (f) => !f || State.base.rows.some((r) => r[f] != null);
 const sameFilters = (a, b) => {
@@ -318,7 +338,7 @@ function applyScreen(id) {
 
 function paintTableBar(ctx) {
   const seg = $(ctx.colsEl), hasRisk = hasField("off_high");
-  wtSegs(ctx.colsEl, State.cols, [["returns", "Returns"], ["risk", hasRisk ? "Size & risk" : "Size"]]);
+  wtSegs(ctx.colsEl, State.cols, [["returns", "Returns"], ["risk", hasRisk ? "Size & risk" : "Size"], ...(hasField("f") ? [["value", "Valuation"]] : [])]);
   seg.querySelectorAll("button").forEach((b) => {
     b.setAttribute("aria-pressed", b.dataset.v === State.cols);
     b.onclick = () => { State.cols = b.dataset.v; saveTable(); paint(ctx); };
@@ -491,8 +511,8 @@ function colPopHTML(ctx, c) {
       `<label class="cp-chk"><input type="checkbox" value="${esc(s)}" ${none || set.has(s) ? "checked" : ""}> ${esc(s)}</label>`
     ).join("") + `</div>`;
   } else {
-    const unit = { money: "$", cap: "$ billion" }[c.kind] || "%";
-    const scale = { money: 1, cap: 1e-9 }[c.kind] || 100;
+    const unit = { money: "$", cap: "$ billion", mult: "x" }[c.kind] || "%";
+    const scale = { money: 1, cap: 1e-9, mult: 1 }[c.kind] || 100;
     const mn = f && f.min != null ? +(f.min * scale).toFixed(4) : "";
     const mx = f && f.max != null ? +(f.max * scale).toFixed(4) : "";
     body = `<div class="cp-range">` +
@@ -523,7 +543,7 @@ function wireColPop(ctx, c) {
       const on = boxes.filter((b) => b.checked).map((b) => b.value);
       return on.length === 0 || on.length === boxes.length ? undefined : on;
     }
-    const scale = { money: 1, cap: 1e9 }[c.kind] || 0.01;
+    const scale = { money: 1, cap: 1e9, mult: 1 }[c.kind] || 0.01;
     const mn = parseFloat(val("#cpMin")), mx = parseFloat(val("#cpMax"));
     const o = {};
     if (!isNaN(mn)) o.min = mn * scale;
@@ -593,6 +613,7 @@ function toggleWatch(ticker) {
   if (State.watchlist.has(ticker)) State.watchlist.delete(ticker);
   else State.watchlist.add(ticker);
   saveWatchlist();
+  fxSound(isWatched(ticker) ? "star" : "unstar");
   updateStars(ticker);
   updateWatchCount();
   if (State.active === "watchlist") renderWatchlist();
@@ -1140,6 +1161,7 @@ function renderWtSuggest() {
 function wtSegs(id, cur, opts) {
   $(id).innerHTML = opts.map(([v, l]) =>
     `<button data-v="${v}" class="${v === cur ? "on" : ""}">${l}</button>`).join("");
+  fxThumb($(id));
 }
 
 function renderWtSectors(over) {
@@ -1550,7 +1572,10 @@ async function openDetail(ticker) {
   $("detailTabName").textContent = ticker;
   $("detailTab").classList.remove("hidden");
   switchTab("detail");
-  $("detailBody").innerHTML = `<p class="loading">Loading ${esc(ticker)} — data, trends, analysts &amp; news…</p>`;
+  const row = State.base && State.base.rows.find((r) => r.ticker === ticker);
+  $("detailBody").innerHTML = `<div class="detailbar"><button class="back linkbtn" id="detailBack">${backLabel()}</button></div><div class="hero"><div class="hero-id"><div class="hero-tk">${esc(ticker)}</div><div class="hero-name">${esc(row ? companyName(row) : "")}</div></div></div>
+    <p class="loading" role="status">Gathering prices, estimates, news and filings…</p><div class="skel"><i></i><i></i><i></i></div>`;
+  $("detailBack").onclick = backToList;
   try {
     const p = await loadProfile(ticker);
     if (State.detailTicker !== ticker) return;   // another stock was opened meanwhile
@@ -1559,11 +1584,12 @@ async function openDetail(ticker) {
     p._peers = computePeers(baseRow ? baseRow.sector : p.identity.sector, ticker);
     const on = isWatched(ticker);
     $("detailBody").innerHTML =
-      `<button class="back linkbtn" id="detailBack">${backLabel()}</button>` +
+      `<div class="detailbar"><button class="back linkbtn" id="detailBack">${backLabel()}</button>` +
       `<button id="detailStar" class="watchbtn ${on ? "on" : ""}">${on ? "★ Watching" : "☆ Add to watchlist"}</button>` +
-      `<button id="detailBasket" class="watchbtn"></button>` +
-      `<a class="ext pblink" href="/company/${encodeURIComponent(ticker)}" target="_blank" rel="noopener">Open standalone ↗</a>` +
+      `<button id="detailBasket" class="watchbtn"></button></div>` +
       buildProfileHTML(p);
+    wireProfile(p, $("detailBody"));
+    fxEnter($("view-detail"));
     const back = $("detailBack");
     if (back) back.onclick = backToList;
     const star = $("detailStar");
@@ -1577,7 +1603,7 @@ async function openDetail(ticker) {
     $("detailBack").onclick = backToList;
   }
 }
-const backLabel = () => (State.listTab === "today" ? "← Back to Today's read" : "← Back to list");
+const backLabel = () => "← Back to " + ({ universe: "the Universe", today: "Today's read" }[State.listTab] || "list");
 // The tab you came from: today, stocks, watchlist, sectors or weights.
 function backToList() { switchTab(State.listTab || "stocks"); }
 
@@ -1588,8 +1614,9 @@ const Cmd = { open: false, results: [], sel: 0 };
 
 function paletteActions() {
   return [
+    { type: "nav", label: "Go to the Universe", hint: "tab", run: () => switchTab("universe") },
     { type: "nav", label: "Go to Today's read", hint: "tab", run: () => switchTab("today") },
-    { type: "nav", label: "Go to Individual stocks", hint: "tab", run: () => switchTab("stocks") },
+    { type: "nav", label: "Go to Stocks", hint: "tab", run: () => switchTab("stocks") },
     { type: "nav", label: "Go to Watchlist", hint: "tab", run: () => switchTab("watchlist") },
     { type: "nav", label: "Go to Sectors", hint: "tab", run: () => switchTab("sectors") },
     { type: "nav", label: "Go to Weights", hint: "tab", run: () => switchTab("weights") },
@@ -1729,18 +1756,32 @@ function moveCursor(delta) {
 function switchTab(name) {
   clearCursor();
   closeColPop();
+  if (typeof hideChartTip === "function") hideChartTip();
+  const shown = name === "detail" ? "detail " + State.detailTicker : name, moved = State.shown !== shown;
+  const back = State.active === "detail" && name !== "detail";     // return to where you were in the list
+  if (moved && State.active !== "detail") State.scrolls[State.active] = window.scrollY;
+  State.shown = shown;
+  if (moved) fxSound(name === "detail" ? "open" : "tab", name);
   State.active = name;
-  ["today", "stocks", "watchlist", "sectors", "weights", "detail"].forEach((v) => {
+  ["universe", "today", "stocks", "watchlist", "sectors", "weights", "detail"].forEach((v) => {
     $("view-" + v).classList.toggle("hidden", v !== name);
   });
   document.querySelectorAll(".tab").forEach((t) => {
     t.classList.toggle("active", t.dataset.tab === name);
     if (t.dataset.tab === name) t.setAttribute("aria-current", "page"); else t.removeAttribute("aria-current");
   });
+  document.body.classList.toggle("immersive", name === "universe");
+  if (name === "universe") renderUniverse(); else uvStop();
+  fxThumb(document.querySelector(".tabs"));
   if (name === "today") renderToday();
   if (name === "sectors") renderSectors();
   if (name === "watchlist") renderWatchlist();
   if (name === "weights") renderWeights();
+  document.querySelectorAll(`#view-${name} .seg`).forEach(fxThumb);
+  if (moved) {
+    window.scrollTo(0, (back && State.scrolls[name]) || 0);
+    if (name !== "detail") fxEnter($("view-" + name));   // a stock page enters once it has loaded
+  }
   syncHash();
 }
 
@@ -1771,7 +1812,7 @@ function routeHash() {
     try { t = decodeURIComponent(parts[1]).toUpperCase(); } catch (e) {}   // malformed %-escape
     if (TICKER_RE.test(t)) { openDetail(t); return; }
   }
-  switchTab(["stocks", "watchlist", "sectors", "weights"].includes(parts[0]) ? parts[0] : "today");
+  switchTab(["today", "stocks", "watchlist", "sectors", "weights"].includes(parts[0]) ? parts[0] : "universe");
 }
 
 // ---------------- Boot + events ----------------
@@ -1779,16 +1820,46 @@ function syncControlsFromState() {
   $("secOver").value = State.secOver;
   $("wtOver").value = State.wtOver;
   $("wtScheme").value = State.wtScheme;
-  $("theme").value = localStorage.getItem("ss-theme") || "midnight";
+  paintThemes();
+  fxPaintSound();
+}
+
+const THEMES = [["midnight", "Midnight", "#0b0e14", "#5aa2ff"], ["carbon", "Carbon", "#101011", "#d4ad35"],
+  ["light", "Daylight", "#f6f7f9", "#1f56d6"], ["amber", "Amber terminal", "#0b0a06", "#ffb000"], ["ocean", "Ocean", "#071417", "#22d3c5"]];
+function paintThemes() {
+  const cur = document.documentElement.dataset.theme;
+  $("themes").innerHTML = THEMES.map(([id, name, bg, dot]) =>
+    `<button role="menuitemradio" aria-checked="${id === cur}" data-theme-id="${id}"><i style="background:${bg}"><b style="background:${dot}"></b></i>${name}</button>`).join("");
+  $("themes").querySelectorAll("button").forEach((b) => (b.onclick = () => { setTheme(b.dataset.themeId); $("themes").querySelector('[aria-checked="true"]').focus(); }));
+}
+function setTheme(name) {
+  document.documentElement.dataset.theme = name;
+  safeSave("ss-theme", name);
+  paintThemes();
+  // Re-render so SVG chart colors pick up the new palette.
+  if (State.active === "universe") renderUniverse();
+  else if (State.active === "today") renderToday();
+  else if (State.active === "sectors") renderSectors();
+  else if (State.active === "weights") renderWeights();
+  else if (State.active === "detail" && State.detailTicker) openDetail(State.detailTicker);
+}
+function closeThemes(refocus) {
+  if ($("settings").classList.contains("hidden")) return false;
+  $("settings").classList.add("hidden");
+  $("themeBtn").setAttribute("aria-expanded", "false");
+  if (refocus) $("themeBtn").focus();
+  return true;
+}
+function setRefreshing(on) {
+  const b = $("refresh");
+  b.disabled = on; b.classList.toggle("busy", on);
+  b.setAttribute("aria-label", on ? "Refreshing…" : "Refresh data"); b.title = on ? "Refreshing…" : "Get the latest prices";
 }
 
 function setMeta() {
-  const m = State.base.meta, br = m.benchmark_returns || {};
-  const age = (Date.now() - State.base.ts) / 1000;
-  const b = (w) => (br[w] != null ? (br[w] * 100).toFixed(0) + "%" : "—");
-  $("meta").innerHTML =
-    `${m.evaluated}/${m.universe_size} names · ${m.benchmark} 1Y ${b("1Y")} · 5Y ${b("5Y")}<br>` +
-    `<span class="na">cached ${fmtAge(age)} · ${m.as_of ? `prices as of ${esc(m.as_of)}` : `pulled ${esc(m.generated_at || "?")}`}</span>`;
+  const m = State.base.meta;
+  $("meta").innerHTML = `${m.evaluated} stocks · ${m.as_of ? `prices at the ${esc(tdDay(m.as_of))} close` : `pulled ${esc(m.generated_at || "?")}`}`;
+  $("meta").title = `Checked ${fmtAge((Date.now() - State.base.ts) / 1000)}`;
 }
 
 // ---------------- Refresh ----------------
@@ -1802,6 +1873,7 @@ function redrawAll() {
   tdNoteVisit();
   setMeta();
   renderStocks();
+  if (State.active === "universe") renderUniverse();
   if (State.active === "today") renderToday();
   if (State.active === "sectors") renderSectors();
   if (State.active === "weights") renderWeights();
@@ -1844,6 +1916,7 @@ async function pullFresh(published) {
     try { now = await fetchBase(true); } catch (e) { continue; }
     if (now && now !== published) {
       redrawAll();
+      fxSound("done");
       setNotice(`<span class="ret-up">Fresh data in</span>: ${asOf()}.`, 15000);
       return;
     }
@@ -1883,8 +1956,10 @@ async function boot() {
   if (brand) brand.addEventListener("click", (e) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;  // let
     e.preventDefault();                                        // modified clicks open a tab
-    switchTab("today");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    fxSpinLogo();
+    const here = State.active === "universe";
+    if (here) $("uvReset").click(); else switchTab("universe");
+    window.scrollTo({ top: 0, behavior: here && !fxCalm() ? "smooth" : "auto" });
   });
 
   // Column sort/filter popover: dismiss on outside-click, Esc, scroll, resize.
@@ -1902,11 +1977,12 @@ async function boot() {
     // Height alone changes when a phone keyboard opens; that must not close the popover.
     if (window.innerWidth === lastW) return;
     lastW = window.innerWidth;
+    fxThumbs();
     if (!$("colpop").classList.contains("hidden")) closeColPop();
-    // Weights charts are drawn at pixel width; redraw when the width changes.
-    if (State.active === "weights") {
+    // Weights charts and the market map are drawn at pixel width; redraw on a new width.
+    if (State.active === "weights" || State.active === "today") {
       clearTimeout(wtResizeT);
-      wtResizeT = setTimeout(renderWeights, 150);
+      wtResizeT = setTimeout(State.active === "weights" ? renderWeights : tdDrawMap, 150);
     }
   });
 
@@ -2023,20 +2099,27 @@ async function boot() {
     }
   });
 
-  // Theme.
-  $("theme").addEventListener("change", () => {
-    const name = $("theme").value;
-    document.documentElement.dataset.theme = name;
-    safeSave("ss-theme", name);
-    // Re-render so SVG chart colors pick up the new palette.
-    if (State.active === "sectors") renderSectors();
-    else if (State.active === "weights") renderWeights();
-    else if (State.active === "detail" && State.detailTicker)
-      loadProfile(State.detailTicker).then((p) => {
-        $("detailBody").querySelectorAll(".chart, .gauge, .ratingbar").length &&
-          openDetail(State.detailTicker);
-      });
+  // Theme menu and sound.
+  $("themeBtn").addEventListener("click", () => {
+    if (closeThemes()) return;
+    $("settings").classList.remove("hidden");
+    $("installNote").textContent = ""; $("installBtn").classList.toggle("hidden", fxIsApp());
+    $("themeBtn").setAttribute("aria-expanded", "true");
+    $("themes").querySelector('[aria-checked="true"]').focus();
   });
+  $("frost").value = getComputedStyle(document.documentElement).getPropertyValue("--frost").trim() || 55;
+  $("frost").addEventListener("input", () => fxFrost($("frost").value, true));
+  $("installBtn").addEventListener("click", fxDoInstall);
+  $("shareBtn").addEventListener("click", fxShare);
+  $("settings").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); closeThemes(true); } });
+  $("themes").addEventListener("keydown", (e) => {
+    const list = [...$("themes").children], i = list.indexOf(document.activeElement);
+    const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: list.length - 1 }[e.key];
+    if (to !== undefined) { e.preventDefault(); list[(to + list.length) % list.length].focus(); }
+  });
+  document.addEventListener("mousedown", (e) => { if (!e.target.closest(".themewrap")) closeThemes(); });
+  $("sound").addEventListener("click", fxToggleSound);
+  fxWelcome();
 
   // Refresh: drop the local caches and get the newest data there is.
   //
@@ -2047,8 +2130,7 @@ async function boot() {
   // un-sticks a browser holding a stale localStorage copy), then ask the Action for
   // an off-schedule pull and poll until its commit redeploys with new prices.
   $("refresh").addEventListener("click", async () => {
-    $("refresh").disabled = true;
-    $("refresh").textContent = "↻ Refreshing…";
+    setRefreshing(true);
     setNotice("Fetching the latest data…");
     clearDetailCache();
     try {
@@ -2068,8 +2150,7 @@ async function boot() {
       setNotice(`<span class="ret-down">Refresh failed.</span> ` +
         (State.base ? "Showing the last data. " : "") + "Try again in a moment.", 15000);
     } finally {
-      $("refresh").disabled = false;
-      $("refresh").textContent = "↻ Refresh data";
+      setRefreshing(false);
     }
   });
 
@@ -2090,6 +2171,8 @@ async function boot() {
     await firstLoad();
   }
   if (location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).length) applyHash();
+  if (State.active === "universe") switchTab("universe");
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
 
 // Nothing saved yet, so there's nothing to show until this works. If it doesn't,

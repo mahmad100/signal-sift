@@ -7,10 +7,10 @@ import pandas as pd
 import yfinance as yf
 
 import config
-from . import cache, prices
+from . import cache, edgar, prices
 
 # Bump when the shape of the returned dict changes → old caches auto-invalidate.
-_SCHEMA = 4
+_SCHEMA = 5
 
 
 def _row(df, *names):
@@ -57,6 +57,21 @@ def _over_average(flow, stock):
     return out[:len(flow)]
 
 
+def _same_shares(eps, net_income):
+    """Blank any filed EPS that is on a different share count from the year after it:
+    an old filing from before a stock split isn't comparable."""
+    out, ref = list(eps), None
+    for i in range(len(eps) - 1, -1, -1):
+        if not eps[i] or not net_income[i]:
+            continue
+        shares = net_income[i] / eps[i]
+        if shares <= 0 or (ref and not 1 / 1.6 < shares / ref < 1.6):
+            out[i] = None
+        else:
+            ref = shares
+    return out
+
+
 def is_lender(industry, fund) -> bool:
     """Banks, plus card lenders (Capital One, Synchrony) that live off interest.
     Card *networks* share the "Credit Services" label, so that one is checked
@@ -65,7 +80,8 @@ def is_lender(industry, fund) -> bool:
     if industry.startswith("Banks"):
         return True
     nii, rev = (fund.get("net_interest_income") or [None])[-1], (fund.get("revenue") or [None])[-1]
-    return industry == "Credit Services" and bool(nii and rev and nii / rev >= 0.4)
+    # No industry means Yahoo held its company details back; the accounts still tell.
+    return industry in ("Credit Services", "") and bool(nii and rev and nii / rev >= 0.4)
 
 
 def get(ticker: str) -> dict:
@@ -126,6 +142,9 @@ def get(ticker: str) -> dict:
         debt, equity = f(debt), f(equity)
         nii, pretax, common, assets, loans, tangible = (
             f(nii), f(pretax), f(common), f(assets), f(loans), f(tangible))
+
+        if not any(v is not None for v in eps):
+            eps = _same_shares(edgar.annual_eps(ticker, year_dates), net_income)
 
         # Quarterly revenue / earnings for a recent trend (last 8, oldest→newest).
         q = {"labels": [], "revenue": [], "net_income": []}
