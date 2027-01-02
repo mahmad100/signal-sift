@@ -7,7 +7,11 @@ price so weights stay fresh with each price refresh without re-pulling this slow
 per-ticker data. Best-effort: a ticker we can't fetch simply gets no weight.
 
 These are an approximation of true SPY weights, which use S&P's float-adjusted
-share counts and proprietary methodology (imperfect for dual-class names).
+share counts and proprietary methodology.
+
+Companies with two share classes in the index (Alphabet, Fox, News Corp) are the
+exception: Yahoo's market cap is the *whole company* on both lines, which would
+count them twice. Those use each class's own share count instead.
 """
 import concurrent.futures as cf
 
@@ -17,7 +21,11 @@ import config
 from . import cache, prices
 
 _CACHE_KEY = "implied_shares"
-_SCHEMA = "1"
+_SCHEMA = "2"   # 2: dual-class names carry their own class's shares, not the company's
+
+# Both lines of each company are in the S&P 500.
+DUAL_CLASS = {"GOOGL": "GOOG", "GOOG": "GOOGL", "FOXA": "FOX", "FOX": "FOXA",
+              "NWSA": "NWS", "NWS": "NWSA"}
 _MAX_WORKERS = 8
 
 
@@ -32,6 +40,24 @@ def _fast(fi, key):
 def _implied_shares(ticker):
     """Implied total shares (marketCap / price) for one ticker, or None."""
     ysym = prices.to_yahoo(ticker)
+    if ticker in DUAL_CLASS:
+        return _class_shares(ysym)
+    return _company_shares(ysym)
+
+
+def _class_shares(ysym):
+    """Shares of this class alone; half the company if Yahoo won't say."""
+    try:
+        own = (yf.Ticker(ysym).info or {}).get("sharesOutstanding")
+        if own and float(own) > 0:
+            return float(own)
+    except Exception:  # noqa: BLE001 - network / parsing failures are non-fatal
+        pass
+    whole = _company_shares(ysym)
+    return whole / 2 if whole else None
+
+
+def _company_shares(ysym):
     try:
         fi = yf.Ticker(ysym).fast_info
         mc, px, sh = _fast(fi, "market_cap"), _fast(fi, "last_price"), _fast(fi, "shares")

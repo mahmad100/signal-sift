@@ -7,7 +7,7 @@ let WINDOWS = ["1D", "1W", "1M", "3M", "6M", "9M", "1Y", "2Y", "3Y", "4Y", "5Y"]
 
 // Bump when the cached payload shape changes; stale local caches self-purge.
 // Keep in step with the server schema stamps in company.py / fundamentals.py.
-const APP_SCHEMA = "7";
+const APP_SCHEMA = "8";
 function purgeStaleCaches() {
   if (localStorage.getItem("ss-schema") === APP_SCHEMA) return;
   // Drop data caches + the retired filter-bar keys; keep theme + the new ss-table.
@@ -154,6 +154,7 @@ async function fetchBase(force = false) {
     rows: data.rows,
     meta: {
       generated_at: data.generated_at,
+      as_of: data.as_of,
       windows: data.windows,
       benchmark: data.benchmark,
       benchmark_returns: data.benchmark_returns,
@@ -882,10 +883,10 @@ function wtByWeight() {
 // delisting just shrinks the basket. `scheme` pins the weighting (the
 // equal-weight index is the point of that basket); otherwise it follows yours.
 const WT_BASKETS = [
-  { id: "top10", label: "Top 10", note: "The 10 biggest names by index weight", top: 10 },
-  { id: "top25", label: "Top 25", note: "The 25 biggest names by index weight", top: 25 },
-  { id: "top50", label: "Top 50", note: "The 50 biggest names by index weight", top: 50 },
-  { id: "top100", label: "Top 100", note: "The 100 biggest names by index weight", top: 100 },
+  { id: "top10", label: "Top 10", note: "Today's 10 biggest names by index weight, picked with hindsight", top: 10 },
+  { id: "top25", label: "Top 25", note: "Today's 25 biggest names by index weight, picked with hindsight", top: 25 },
+  { id: "top50", label: "Top 50", note: "Today's 50 biggest names by index weight, picked with hindsight", top: 50 },
+  { id: "top100", label: "Top 100", note: "Today's 100 biggest names by index weight, picked with hindsight", top: 100 },
   { id: "mag7", label: "Magnificent 7", note: "Apple, Microsoft, Alphabet (both share classes), Amazon, Nvidia, Meta, Tesla", list: "AAPL MSFT GOOGL GOOG AMZN NVDA META TSLA" },
   { id: "ai", label: "AI trade", note: "Our pick, not an official list: AI chips, the cloud builders, AI software and networking, and the power and cooling behind data centres", list: "NVDA AVGO AMD MU MRVL SMCI MSFT GOOGL GOOG META AMZN ORCL PLTR ANET DELL VRT CEG VST" },
   { id: "chips", label: "Chipmakers", list: "NVDA AVGO AMD MU INTC QCOM TXN AMAT LRCX KLAC ADI MRVL MCHP NXPI ON MPWR" },
@@ -894,7 +895,7 @@ const WT_BASKETS = [
   { id: "pharma", label: "Big pharma", list: "LLY JNJ ABBV MRK PFE BMY AMGN" },
   { id: "staples", label: "Household staples", list: "WMT COST PG KO PEP PM" },
   { id: "oil", label: "Oil majors", list: "XOM CVX COP EOG" },
-  { id: "ew", label: "Equal-weight S&P 500", note: "Every name, same dollars in each (like RSP)", all: true, scheme: "equal" },
+  { id: "ew", label: "Equal-weight S&P 500", note: "Every name in today's index, same dollars in each, never rebalanced. Not the same as the RSP fund", all: true, scheme: "equal" },
 ];
 const WT_SERIES = [...SERIES, "#c98500"];   // + a 4th hue; validated with SERIES as lines
 const WT_MAX_COMPARE = WT_SERIES.length - 1;  // slot 0 is always your basket
@@ -1019,6 +1020,10 @@ function renderWtSectors(over) {
     }).join("");
 }
 
+// Shown with every basket result. The lists are today's names, so the past flatters them.
+const WT_HINDSIGHT = `<p class="sub2"><b>Picked with hindsight.</b> Ready-made baskets hold today's names all the way back. ` +
+  `Companies often make these lists because they already went up, so past returns look better than an investor could have earned at the time.</p>`;
+
 // Everything the compare card plots: your basket (slot 0) plus each compared
 // ready-made basket in its own colour slot.
 function wtCompareSet(scheme) {
@@ -1062,7 +1067,8 @@ function renderWtCompare(over, scheme) {
     }).join("");
     $("wtCompare").innerHTML =
       `<div class="tablewrap"><table class="wtcmp"><thead><tr><th>Window</th>${head}<th class="num">SPY</th></tr></thead><tbody>${body}</tbody></table></div>` +
-      `<p class="sub2">Return over each window; the small number is the gap to SPY in points.</p>`;
+      `<p class="sub2">Return over each window; the small number is the gap to SPY in points.</p>` +
+      (set.some((x) => x.preset) ? WT_HINDSIGHT : "");
     return;
   }
 
@@ -1091,7 +1097,8 @@ function renderWtCompare(over, scheme) {
   $("wtCompare").innerHTML = `<div id="wtCmpChart"></div>` +
     `<p class="sub2">What $100 put into each basket ${over} ago would be worth, held to today${frame.rich ? "" : " (lookback points only while the price history loads)"}. Hover the chart to compare them on any date.</p>` +
     `<div class="tablewrap"><table class="wtcmp wtcmp-sum"><thead><tr><th>Basket</th><th class="num">Share of index</th>` +
-    `<th class="num">${over} return</th><th class="num">vs SPY</th><th></th></tr></thead><tbody>${rowsHtml.join("")}</tbody></table></div>`;
+    `<th class="num">${over} return</th><th class="num">vs SPY</th><th></th></tr></thead><tbody>${rowsHtml.join("")}</tbody></table></div>` +
+    (set.some((x) => x.preset) ? WT_HINDSIGHT : "");
   wtTimeChart($("wtCmpChart"), frame.t, series, {
     fmt: (v) => "$" + +v.toFixed(1), labFmt: (v) => "$" + Math.round(v),
     tipFmt: (v) => `$${v.toFixed(2)} <span class="${v >= 100 ? "ret-up" : "ret-down"}">${v >= 100 ? "+" : "−"}${Math.abs(v - 100).toFixed(1)}%</span>`,
@@ -1236,7 +1243,7 @@ function renderSpyWhatIf() {
     const cash = Math.round(mK) === Math.round(mA) ? (v) => "$" + v.toFixed(2) : money;
     const who = M.nCos === M.nOut ? `${M.nOut} name${M.nOut === 1 ? "" : "s"}`
       : `${M.nCos} compan${M.nCos === 1 ? "y" : "ies"} (${M.nOut} share lines)`;
-    const share = R > 0.005 ? ` That is <b>${Math.round((cOut / R) * 100)}%</b> of the index's gain.` : "";
+    const share = R > 0.005 && cOut > 0 ? ` That is <b>${Math.round((cOut / R) * 100)}%</b> of the index's gain.` : "";
     verdict = `The ${who} you took out were <b>${wpct(M.wOut0, 1)}</b> of the S&amp;P 500 on ${d0} and <b>${wpct(M.wOut1, 1)}</b> by ${d1}. ` +
       `They returned <b>${pct(Ro)}</b> and ${cOut >= 0 ? "added" : "took"} <b>${Math.abs(cOut * 100).toFixed(1)} points</b> ${cOut >= 0 ? "to" : "off"} the index's ${pct(R)}.${share} ` +
       `Without them, $100 would have become <b>${cash(mK)}</b> instead of <b>${cash(mA)}</b>.`;
@@ -1372,7 +1379,7 @@ async function openDetail(ticker) {
   $("detailTabName").textContent = ticker;
   $("detailTab").classList.remove("hidden");
   switchTab("detail");
-  $("detailBody").innerHTML = `<p class="loading">Loading ${ticker} — data, trends, analysts &amp; news…</p>`;
+  $("detailBody").innerHTML = `<p class="loading">Loading ${esc(ticker)} — data, trends, analysts &amp; news…</p>`;
   try {
     const p = await loadProfile(ticker);
     // Use the screen's GICS sector (yfinance's own sector label differs).
@@ -1392,7 +1399,7 @@ async function openDetail(ticker) {
     paintDetailBasket(ticker);
     $("detailBasket").onclick = () => { toggleBasket(ticker); paintDetailBasket(ticker); };
   } catch (e) {
-    $("detailBody").innerHTML = `<p class="na">Failed to load ${ticker}: ${e}</p>`;
+    $("detailBody").innerHTML = `<p class="na">Failed to load ${esc(ticker)}: ${esc(e)}</p>`;
   }
 }
 
@@ -1569,8 +1576,9 @@ function syncHash() {
 function applyHash() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   if (parts[0] === "company" && parts[1]) {
-    openDetail(decodeURIComponent(parts[1]).toUpperCase());
-    return;
+    let t = "";
+    try { t = decodeURIComponent(parts[1]).toUpperCase(); } catch (e) {}   // malformed %-escape
+    if (TICKER_RE.test(t)) { openDetail(t); return; }
   }
   switchTab(["watchlist", "sectors", "weights", "stocks"].includes(parts[0]) ? parts[0] : "stocks");
 }
@@ -1589,7 +1597,7 @@ function setMeta() {
   const b = (w) => (br[w] != null ? (br[w] * 100).toFixed(0) + "%" : "—");
   $("meta").innerHTML =
     `${m.evaluated}/${m.universe_size} names · ${m.benchmark} 1Y ${b("1Y")} · 5Y ${b("5Y")}<br>` +
-    `<span class="na">cached ${fmtAge(age)} · pulled ${m.generated_at || "?"}</span>`;
+    `<span class="na">cached ${fmtAge(age)} · ${m.as_of ? `prices as of ${esc(m.as_of)}` : `pulled ${esc(m.generated_at || "?")}`}</span>`;
 }
 
 // ---------------- Refresh ----------------

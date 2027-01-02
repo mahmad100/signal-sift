@@ -105,6 +105,12 @@ def _live_screen():
                                     lookback_days=config.HISTORY_LOOKBACK_DAYS)
     if closes is None or closes.empty:
         return None
+    # One session for everyone: retry the names Yahoo left blank, then drop the
+    # newest day if it still isn't there for nearly all of them.
+    closes = prices.fill_gaps(closes, tickers + [config.BENCHMARK],
+                              config.HISTORY_LOOKBACK_DAYS)
+    closes = prices.drop_partial_days(closes, must_have=prices.to_yahoo(config.BENCHMARK))
+    as_of = closes.index[-1].strftime("%Y-%m-%d")
     bench = _benchmark_returns(closes)
 
     rows = []
@@ -156,6 +162,7 @@ def _live_screen():
 
     return {
         "generated_at": generated_at,
+        "as_of": as_of,   # the trading day these prices belong to
         "windows": list(config.WINDOWS.keys()),
         "stall_ceiling": config.DEFAULT_STALL_CEILING,
         "benchmark": config.BENCHMARK,

@@ -49,6 +49,48 @@ def download_closes(tickers, lookback_days: int = 400) -> pd.DataFrame:
     return out
 
 
+def drop_partial_days(closes: pd.DataFrame, min_coverage: float = 0.98, must_have=None):
+    """Trim trailing rows that only some names have a close for.
+
+    Shortly after midnight UTC Yahoo can hand back a new session for a handful of
+    names and blanks for the rest. Kept, that row makes every other name quietly
+    fall back to its previous close under a fresh timestamp. Coverage is judged
+    against names that traded in the last two weeks, so a dead symbol can't veto
+    a good day. `must_have` (the benchmark) has to be present too.
+    """
+    c = closes.sort_index().dropna(how="all")
+    while len(c) > 1:
+        active = c.columns[c.iloc[-10:].notna().any()]
+        last = c.iloc[-1]
+        bench_ok = must_have not in c.columns or pd.notna(last[must_have])
+        if bench_ok and last[active].notna().mean() >= min_coverage:
+            break
+        c = c.iloc[:-1]
+    return c
+
+
+def fill_gaps(closes: pd.DataFrame, tickers, lookback_days: int) -> pd.DataFrame:
+    """Re-pull, once, any name that is absent or has no close on the newest day."""
+    symbols = [to_yahoo(t) for t in tickers]
+    if closes.empty:
+        return closes
+    last = closes.sort_index().iloc[-1]
+    gaps = [s for s in symbols if s not in closes.columns or pd.isna(last[s])]
+    if not gaps:
+        return closes
+    again = download_closes(gaps, lookback_days=lookback_days)
+    if again.empty:
+        return closes
+    out = closes.reindex(closes.index.union(again.index))
+    for s in again.columns:
+        new = again[s].dropna()
+        old = out[s].dropna() if s in out.columns else new.iloc[:0]
+        # Only take the retry when it is at least as complete as what we had.
+        if not new.empty and len(new) >= len(old):
+            out[s] = again[s].reindex(out.index)
+    return out
+
+
 def _asof_price(series: pd.Series, target_date) -> float:
     """Most recent close on or before target_date, or None."""
     s = series.dropna()

@@ -93,7 +93,7 @@ bottom matter, and why this is a tool for finding the question, not the answer.
   - Valuation & profitability metrics, an analyst price-target gauge +
     **number of analysts following**, and a buy → sell rating distribution.
   - Business description, **recent news headlines with a bull/bear sentiment
-    tag**, SEC filings, and an auto-written "why it may be down" thesis.
+    tag**, SEC filings, and a few auto-written sentences on "what the numbers say".
   - All charts are inline SVG (no libraries). Chrome (axes, gridlines, labels)
     follows the theme; data series use one fixed, colourblind-checked palette so
     a chart reads the same on every theme. Hover any bar or point for its value.
@@ -253,7 +253,7 @@ Other bits:
   loads the latest published screen instantly, then runs an off-schedule precompute in the
   background (a few minutes).
 - Click a **row** → the full pitchbook (fundamentals, analyst targets, news, filings, and a
-  "why it may be down" thesis).
+  "what the numbers say" summary).
 
 ## How the returns are measured
 
@@ -286,13 +286,23 @@ Signal Sift/
 └── static/{styles.css, app.js, company.js}   # app.js = SPA, company.js = shared profile renderer
 ```
 
+## Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests   # returns, data guards, routes
+node --test tests/frontend.test.js                         # profile rendering + escaping
+```
+
 ## Caveats
 
 - **yfinance scrapes Yahoo.** Occasional gaps and rate-limits are normal — hit Refresh. It's
   fine for a personal research tool; it would not hold up under anything with real users
   depending on it. That would need licensed market data.
-- **Index weights are approximate** — full market cap, not float-adjusted, so dual-class
-  names are off. Good enough to reason with, not good enough to quote.
+- **Index weights are approximate** — full market cap, not float-adjusted. (Alphabet, Fox
+  and News Corp count each share class once.) Good enough to reason with, not good
+  enough to quote.
+- **Ready-made baskets are picked with hindsight.** They hold today's names all the way
+  back, which flatters their past returns.
 - **Vibe coded** — see [above](#its-vibe-coded). I verified the app's behaviour, not every
   line of its source.
 - **Nothing here is investment advice.** It's a research-idea generator, not a signal to

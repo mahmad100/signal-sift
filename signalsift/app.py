@@ -1,7 +1,8 @@
 """Flask app: dashboard + JSON API for Signal Sift."""
 import os
+import re
 
-from flask import Flask, Response, jsonify, render_template, request
+from flask import Flask, Response, abort, jsonify, render_template, request
 
 import config
 from . import analysts, cache, company, edgar, ghactions, screener
@@ -44,6 +45,24 @@ def _revalidate_html(resp):
     versioned static files themselves stay long-cached and immutable."""
     if resp.mimetype == "text/html":
         resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+# Tickers arrive in the URL and end up in page markup and upstream requests, so
+# anything that isn't shaped like one is refused. Mirrors TICKER_RE in company.js.
+_TICKER_RE = re.compile(r"[A-Z0-9][A-Z0-9.\-]{0,9}")
+
+
+def _clean_ticker(raw):
+    t = raw.strip().upper()
+    if not _TICKER_RE.fullmatch(t):
+        abort(404)
+    return t
+
+
+@app.after_request
+def _nosniff(resp):
+    resp.headers["X-Content-Type-Options"] = "nosniff"
     return resp
 
 
@@ -121,6 +140,7 @@ def api_screen():
 
     return jsonify({
         "generated_at": payload["generated_at"],
+        "as_of": payload.get("as_of"),
         "cache_age_seconds": cache.age_seconds("screen_latest"),
         # False on serverless: this process serves the committed precompute and a
         # Refresh has to go through the Action, so the client polls instead of
@@ -174,7 +194,7 @@ def api_refresh():
 
 @app.route("/api/detail/<ticker>")
 def api_detail(ticker):
-    ticker = ticker.upper()
+    ticker = _clean_ticker(ticker)
     filings = edgar.recent_filings(ticker)
     expect = analysts.expectations(ticker)
     return jsonify({
@@ -187,12 +207,12 @@ def api_detail(ticker):
 
 @app.route("/company/<ticker>")
 def company_page(ticker):
-    return render_template("company.html", ticker=ticker.upper())
+    return render_template("company.html", ticker=_clean_ticker(ticker))
 
 
 @app.route("/api/company/<ticker>")
 def api_company(ticker):
-    return jsonify(company.profile(ticker))
+    return jsonify(company.profile(_clean_ticker(ticker)))
 
 
 def _why_notes(expect):

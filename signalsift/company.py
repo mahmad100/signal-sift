@@ -1,4 +1,6 @@
 """Full company profile for the pitchbook page: fundamentals, history, valuation."""
+import math
+
 import pandas as pd
 import yfinance as yf
 
@@ -6,7 +8,7 @@ import config
 from . import analysts, cache, edgar, fundamentals, news, prices
 
 # Bump when the profile payload shape changes (e.g. long windows in returns).
-_SCHEMA = 5
+_SCHEMA = 6
 
 
 def _g(info, *keys):
@@ -164,44 +166,62 @@ def profile(ticker: str) -> dict:
     return result
 
 
+def _num(v):
+    """A finite number, or None. Yahoo sometimes sends "Infinity" or NaN."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
 def _narrative(p):
-    """A few pitchbook-style bullets framing why the stock may be stalled."""
+    """A few plain sentences on what the numbers say, whichever way they point."""
     out = []
-    r = p["returns"]
-    ex = p["excess"]
-    if r.get("1Y") is not None and ex.get("1Y") is not None:
-        out.append(
-            f"Shares are {_pct(r['1Y'])} over 12 months versus the S&P 500 — "
-            f"{_pct(ex['1Y'])} on a relative basis. "
-            + ("Deep relative underperformance." if ex["1Y"] < -0.15
-               else "Trailing the index." if ex["1Y"] < 0 else "Roughly in line.")
-        )
-    tg = p["analysts"].get("targets", {})
-    up = tg.get("upside_pct")
+    r, ex = p["returns"], p["excess"]
+    r1, ex1 = _num(r.get("1Y")), _num(ex.get("1Y"))
+    if r1 is not None and ex1 is not None:
+        gap = f"{abs(ex1) * 100:.1f} points"
+        out.append(f"{_moved(r1)} over 12 months, " + (
+            "roughly in line with the S&P 500." if abs(ex1) <= 0.05
+            else f"{gap} {'ahead of' if ex1 > 0 else 'behind'} the S&P 500."))
+    r5, ex5 = _num(r.get("5Y")), _num(ex.get("5Y"))
+    if r5 is not None and ex5 is not None:
+        out.append(f"{_moved(r5)} over five years, against {_pct(r5 - ex5)} for the S&P 500.")
+
+    up = _num(p["analysts"].get("targets", {}).get("upside_pct"))
     if up is not None:
-        out.append(
-            f"Sell-side mean target implies {_pct(up)} from here"
-            + (" — the Street sees a re-rating the tape hasn't delivered."
-               if up > 0.15 else " — limited analyst headroom." if up < 0.05 else ".")
-        )
-    val = p["valuation"]
-    if val.get("forward_pe") and val.get("trailing_pe"):
-        if val["forward_pe"] < val["trailing_pe"]:
-            out.append(
-                f"Forward P/E ({val['forward_pe']:.1f}x) below trailing "
-                f"({val['trailing_pe']:.1f}x) — earnings expected to grow into the multiple."
-            )
-    prof = p["profitability"]
-    if prof.get("revenue_growth") is not None:
-        rg = prof["revenue_growth"]
-        out.append(
-            f"Revenue growth of {_pct(rg)} "
-            + ("may explain investor caution." if rg is not None and rg < 0.03
-               else "against a flat stock hints at a valuation/sentiment gap.")
-        )
-    out.append("Cross-check the filings below for guidance changes, buybacks, "
-               "insider activity, or litigation driving the stall.")
+        out.append("Analysts' average price target is " + (
+            "about where the shares trade now." if abs(up) < 0.02
+            else f"{abs(up) * 100:.1f}% {'above' if up > 0 else 'below'} today's price."))
+
+    fwd, trail = _num(p["valuation"].get("forward_pe")), _num(p["valuation"].get("trailing_pe"))
+    if fwd and trail and fwd > 0 and trail > 0:
+        pes = f"Forward P/E is {fwd:.1f}x against {trail:.1f}x trailing: "
+        if fwd < trail * 0.95:
+            out.append(pes + "analysts expect earnings to rise." + (
+                " A multiple this low can also mean the market doubts those estimates."
+                if fwd < 10 else ""))
+        elif fwd > trail * 1.05:
+            out.append(pes + "analysts expect earnings to fall.")
+
+    rg = _num(p["profitability"].get("revenue_growth"))
+    if rg is not None:
+        line = f"Revenue {'grew' if rg >= 0 else 'shrank'} {abs(rg) * 100:.1f}% year over year"
+        if r1 is not None and rg > 0.03 and r1 < -0.05:
+            line += " while the shares fell"
+        elif r1 is not None and rg < 0 and r1 > 0.05:
+            line += " even as the shares rose"
+        out.append(line + ".")
+    out.append("Check the filings below for guidance changes, buybacks, insider "
+               "activity or litigation behind the move.")
     return out
+
+
+def _moved(v):
+    if abs(v) < 0.005:
+        return "Shares are flat"
+    return f"Shares are {'up' if v > 0 else 'down'} {abs(v) * 100:.1f}%"
 
 
 def _pct(v):

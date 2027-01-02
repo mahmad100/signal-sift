@@ -58,7 +58,13 @@ function money(v) {
   if (a >= 1e3) return `$${(v / 1e3).toFixed(1)}K`;
   return `$${v.toFixed(2)}`;
 }
-const esc = (s) => (s || "").replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+// Escapes for text *and* quoted attributes.
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// A remote link we're willing to render: http(s) only, escaped for an attribute.
+const safeUrl = (u) => (/^https?:\/\//i.test(String(u ?? "").trim()) ? esc(String(u).trim()) : "#");
+// What a ticker may look like. Mirrors _TICKER_RE in app.py.
+const TICKER_RE = /^[A-Z0-9][A-Z0-9.\-]{0,9}$/;
 
 async function boot() {
   const ticker = document.getElementById("app").dataset.ticker;
@@ -67,7 +73,7 @@ async function boot() {
     const res = await fetch("/api/company/" + encodeURIComponent(ticker));
     p = await res.json();
   } catch (e) {
-    document.getElementById("pbBody").innerHTML = `<p class="na">Failed to load ${ticker}: ${e}</p>`;
+    document.getElementById("pbBody").innerHTML = `<p class="na">Failed to load ${esc(ticker)}: ${esc(e)}</p>`;
     return;
   }
   document.getElementById("pbBody").innerHTML = buildProfileHTML(p);
@@ -83,13 +89,13 @@ function buildProfileHTML(p) {
   // ---- Hero ----
   html += `<header class="hero">
     <div>
-      <div class="hero-tk">${p.ticker}</div>
+      <div class="hero-tk">${esc(p.ticker)}</div>
       <div class="hero-name">${esc(id.name)}</div>
       <div class="chips">
         ${id.sector ? `<span class="chip">${esc(id.sector)}</span>` : ""}
         ${id.industry ? `<span class="chip">${esc(id.industry)}</span>` : ""}
         ${id.country ? `<span class="chip">${esc(id.city ? id.city + ", " : "")}${esc(id.country)}</span>` : ""}
-        ${id.website ? `<a class="chip link" href="${esc(id.website)}" target="_blank" rel="noopener">${esc(id.website.replace(/^https?:\/\//, ""))} ↗</a>` : ""}
+        ${id.website ? `<a class="chip link" href="${safeUrl(id.website)}" target="_blank" rel="noopener">${esc(id.website.replace(/^https?:\/\//, ""))} ↗</a>` : ""}
       </div>
     </div>
     <div class="hero-px">
@@ -101,11 +107,12 @@ function buildProfileHTML(p) {
   // ---- KPI tiles ----
   const range52 = (mk.week52_low != null && mk.week52_high != null && mk.price != null)
     ? (mk.price - mk.week52_low) / (mk.week52_high - mk.week52_low) : null;
+  // Yahoo's dividendYield is already a percent (0.74 means 0.74%).
   const tiles = [
     ["Market cap", money(mk.market_cap)],
     ["Trailing P/E", num(val.trailing_pe, 1)],
     ["Forward P/E", num(val.forward_pe, 1)],
-    ["Div yield", mk.dividend_yield != null ? fmtPct(mk.dividend_yield > 1 ? mk.dividend_yield / 100 : mk.dividend_yield) : "—"],
+    ["Div yield", mk.dividend_yield != null ? `${num(mk.dividend_yield, 2)}%` : "—"],
     ["Beta", num(mk.beta, 2)],
     ["52-wk range", range52 != null ? `${(range52 * 100).toFixed(0)}%` : "—"],
     ["Analysts", p.analyst_count != null ? p.analyst_count : "—"],
@@ -117,7 +124,7 @@ function buildProfileHTML(p) {
   html += `<div class="grid2">
     <div class="card wide"><h3>Price vs. S&amp;P 500 — 5-year trend (indexed to 100)</h3>
       ${lineChart(p.history)}
-      <div class="legend"><span><i class="line" style="background:${C.accent}"></i>${p.ticker}</span><span><i class="line" style="background:${C.muted}"></i>SPY</span></div>
+      <div class="legend"><span><i class="line" style="background:${C.accent}"></i>${esc(p.ticker)}</span><span><i class="line" style="background:${C.muted}"></i>SPY</span></div>
     </div>
     <div class="card"><h3>Trailing returns vs. SPY</h3>${returnBars(p.returns, p.excess)}</div>
   </div>`;
@@ -126,7 +133,7 @@ function buildProfileHTML(p) {
   if (p._peers) html += peerSection(p._peers, p.returns, p.ticker);
 
   // ---- Thesis ----
-  html += `<div class="card thesis"><h3>Why it may be down</h3><ul class="why">` +
+  html += `<div class="card thesis"><h3>What the numbers say</h3><ul class="why">` +
     (p.why || []).map((w) => `<li>${esc(w)}</li>`).join("") + `</ul></div>`;
 
   // ---- Business summary ----
@@ -164,7 +171,7 @@ function buildProfileHTML(p) {
     <div class="card"><h3>Analyst price target</h3>
       ${targetGauge(t)}
       ${kvRows([
-        ["Consensus", rt.key ? `${rt.key} (${rt.num_analysts ?? "?"} analysts)` : "—"],
+        ["Consensus", rt.key ? `${esc(rt.key)} (${esc(rt.num_analysts ?? "?")} analysts)` : "—"],
         ["Mean target", t.mean != null ? "$" + num(t.mean) : "—"],
         ["Upside to mean", t.upside_pct != null ? fmtPct(t.upside_pct) : "—"],
       ])}
@@ -181,11 +188,11 @@ function buildProfileHTML(p) {
   if (f.error) html += `<div class="na">${esc(f.error)}</div>`;
   if (f.filings && f.filings.length) {
     html += f.filings.map((x) =>
-      `<div class="filing"><span class="form">${x.form}</span>
-       <a href="${x.url}" target="_blank" rel="noopener">${esc(x.description) || "View filing"}</a>
-       <span class="na">${x.date}</span></div>`).join("");
+      `<div class="filing"><span class="form">${esc(x.form)}</span>
+       <a href="${safeUrl(x.url)}" target="_blank" rel="noopener">${esc(x.description) || "View filing"}</a>
+       <span class="na">${esc(x.date)}</span></div>`).join("");
   } else if (!f.error) html += `<div class="na">No recent notable filings.</div>`;
-  if (f.edgar_url) html += `<div style="margin-top:10px"><a class="ext" href="${f.edgar_url}" target="_blank" rel="noopener">Full EDGAR history →</a></div>`;
+  if (f.edgar_url) html += `<div style="margin-top:10px"><a class="ext" href="${safeUrl(f.edgar_url)}" target="_blank" rel="noopener">Full EDGAR history →</a></div>`;
   html += `</div>`;
 
   html += `<div class="disclaimer">Signal Sift is a research-idea generator, not investment advice. Data: Yahoo Finance &amp; SEC EDGAR.</div>`;
@@ -209,8 +216,8 @@ function newsCard(news) {
   const rows = items.map((n) =>
     `<div class="newsrow">
        <span class="sentdot ${dot[n.sentiment]}" title="${n.sentiment}">${label[n.sentiment]}</span>
-       <a href="${n.url || "#"}" target="_blank" rel="noopener">${esc(n.title)}</a>
-       <span class="na newsmeta">${esc(n.publisher)}${n.published ? " · " + n.published : ""}</span>
+       <a href="${safeUrl(n.url)}" target="_blank" rel="noopener">${esc(n.title)}</a>
+       <span class="na newsmeta">${esc(n.publisher)}${n.published ? " · " + esc(n.published) : ""}</span>
      </div>`).join("");
   return `<div class="card"><h3>In the news — how ${""}it's being mentioned</h3>${head}${rows}</div>`;
 }
