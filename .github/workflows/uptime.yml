@@ -1,0 +1,23 @@
+name: Uptime check
+
+# Loads real pages on the live site. A failed run is the alert: GitHub notifies
+# whoever last edited this schedule. See scripts/uptime.py for what is checked.
+
+on:
+  schedule:
+    - cron: "17 */4 * * *"   # every 4 hours
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  uptime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/uptime.py
