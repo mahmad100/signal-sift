@@ -28,26 +28,23 @@
       <h1 class="ss-word"><span id="ssTyped"></span><span class="ss-caret" id="ssCaret" aria-hidden="true"></span></h1>
     </div>
     <div class="ss-sub" id="ssSub">
-      <p class="ss-tag">S&amp;P 500 Trend Radar</p>
+      <p class="ss-tag">S&amp;P 500 stock explorer</p>
     </div>
   </div>
   <script>
     (function () {
       var overlay = document.getElementById("ss-intro");
 
-      // Once per tab. sessionStorage is per-tab and survives a reload, which is
-      // exactly the line we want: the splash greets a fresh arrival (new tab, a
-      // link, a search result) but stays out of the way on refresh and on the way
-      // back here from /company/<ticker>. This runs before first paint, so a
+      // Greets every arrival: a new tab, a link, opening the app, or coming back after
+      // half an hour. A refresh in between skips it. This runs before first paint, so a
       // skipped intro never flashes. If storage is unavailable, it just plays.
       var seen = false;
       try {
-        seen = !!sessionStorage.getItem("ss-intro-seen");
-        sessionStorage.setItem("ss-intro-seen", "1");
+        seen = Date.now() - (+sessionStorage.getItem("ss-intro-at") || 0) < 30 * 60 * 1000;
+        sessionStorage.setItem("ss-intro-at", Date.now());
       } catch (e) {}
-      // It fills the wait for a first visitor's data. Someone with saved data has no wait.
-      try { seen = seen || !!localStorage.getItem("ss-base"); } catch (e) {}
       if (seen) { overlay.style.display = "none"; return; }
+      window.ssIntroUp = true;                // the globe waits for this, then flies together
 
       var reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
       var mark = document.getElementById("ssMark");
@@ -55,7 +52,7 @@
       var caret = document.getElementById("ssCaret");
       var sub = document.getElementById("ssSub");
       var name = "Signal Sift";
-      var HOLD_MS = 160;                      // beat to read the wordmark before it clears itself
+      var HOLD_MS = 420;                      // beat to read the wordmark before it clears itself
       var timer = null, finished = false, gone = false;
 
       function reveal() {
@@ -71,8 +68,10 @@
         gone = true;
         if (timer) { clearTimeout(timer); timer = null; }
         overlay.classList.add("gone");
+        window.ssIntroUp = false;
+        if (window.ssIntroNext) window.ssIntroNext();
         document.removeEventListener("keydown", onKey, true);
-        setTimeout(function () { overlay.style.display = "none"; }, 320);  // matches .ss-intro's fade
+        setTimeout(function () { overlay.style.display = "none"; }, 520);  // matches .ss-intro's fade
       }
       function onKey(e) {                      // while the intro is up, it owns the keyboard
         if (gone) return;
@@ -93,8 +92,6 @@
         setTimeout(function () { mark.classList.add("load"); }, 220);  // ring spins + fills to half
         timer = setTimeout(type, 780);                                 // then the name types
       }
-
-      window.ssIntroDone = dismiss;   // app.js calls this the moment the page is ready
 
       // No visible control, but a click or key still skips ahead for the impatient.
       overlay.addEventListener("click", function () { finished ? dismiss() : finishAnim(); });

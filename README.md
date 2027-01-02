@@ -96,13 +96,10 @@ bottom matter, and why this is a tool for finding the question, not the answer.
   past weights hold today's share counts and constituents fixed.
 - **Jump anywhere**: Ctrl-K / `/` command palette to any ticker, keyboard row
   navigation, and deep links (`#/company/NVDA`, `#/weights`) that survive refresh.
-- **Animated intro** on a first visit, while the data loads (it leaves the moment the page
-  is ready, and is skipped when the browser already has data): a short full-screen splash — the ◑ mark spins
-  in and fills to half like a loader, then "Signal Sift" types out — which clears
-  itself and reveals the dashboard. No button to press. It greets a *fresh arrival*
-  in a tab (a link, a search result, a new tab) and stays out of the way after that:
-  no replay on refresh, or when you come back to the main page from a company page.
-  Themed to your palette. (It's an overlay in `index.html`, not a separate page.)
+- **An opening** each time you arrive (a new tab, or after half an hour away): the ◑ mark spins
+  and fills, the name types itself, and the globe flies together as it clears. About two seconds;
+  a click or a key skips it, a refresh doesn't repeat it, and it holds still if your system asks
+  for reduced motion.
 - **Finds dead money**: filter, say, `1Y` below `+5%` while `5Y` is above `+80%`
   — a large-cap that went sideways while the index (and its own history) ran.
 - **A decision page for every stock** (click any name):

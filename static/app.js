@@ -2188,7 +2188,6 @@ async function firstLoad() {
       `<button class="linkbtn" id="retryLoad">Try again</button>`);
     $("retryLoad").onclick = firstLoad;
   }
-  if (window.ssIntroDone) window.ssIntroDone();   // never keep the intro over a page (or error) that's ready
 }
 
 boot();

@@ -741,7 +741,11 @@ function uvSize() {
   const w = Math.round(cv.clientWidth * Uv.ratio), h = Math.round(cv.clientHeight * Uv.ratio);
   if (w && h && (cv.width !== w || cv.height !== h)) { cv.width = w; cv.height = h; }
 }
-function uvStart() { if (Uv.running || !Uv.g || document.hidden) return; uvSize(); Uv.running = true; Uv.last = performance.now(); requestAnimationFrame(uvFrame); }
+function uvStart() {
+  if (Uv.running || !Uv.g || document.hidden) return;
+  if (window.ssIntroUp) { window.ssIntroNext = uvStart; return; }     // fly together once the opening clears
+  uvSize(); Uv.running = true; Uv.last = performance.now(); requestAnimationFrame(uvFrame);
+}
 function uvStop() { Uv.running = false; }
 function renderUniverse() {
   if (!State.base) return;
